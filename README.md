@@ -1,61 +1,137 @@
 # c4-media-remote
 
-Android media remote for Control4 rooms. It shows up as a normal media card
-(lock screen, notification shade, Pixel Watch media controls) and drives the
-room's audio/video through a custom Control4 driver on the EA-1. A native Wear OS
-app is planned, not started.
+C4 Media Remote is an Android app. It puts a Control4 room's media controls on the
+phone's normal media player. The controls show on the lock screen, in the notification
+shade, and on a paired watch.
 
-## How it works
+The app does not talk to Control4 directly. It sends HTTP commands to the **Media Remote
+Bridge**, a custom Control4 driver. The driver runs on the Control4 controller and
+controls the Upstairs or Downstairs room.
 
-- The phone app runs a foreground service with a `MediaSessionCompat` and a remote
-  `VolumeProvider`, so hardware volume keys and the watch crown control the room volume.
-- Transport buttons (play/pause, next, previous) and custom actions (mute toggle,
-  cycle room, lock room) become HTTP commands to the **Media Remote Bridge** driver
-  (`drivers/media-remote-bridge-untested` in
-  [nightcinder/Control4-Drivers](https://github.com/nightcinder/Control4-Drivers)).
-- The service polls `GET /v1/status` (every 3 s while media is active, every 10 s
-  otherwise) and mirrors volume, mute, power, source and now-playing
-  (title, artist, app, play state) onto the session.
-- When nothing is playing the media card is hidden (after 3 idle polls) and only a
-  minimal notification remains. Turn on **Always show controls** to keep the card visible.
-- Volume changes are queued and coalesced, and polled volume does not overwrite a
-  pending local change, so the slider does not snap back.
-- Rooms are Upstairs and Downstairs. **Cycle room** switches the active room;
-  **Lock room** pins it so cycling is ignored.
-- A boot/app-update receiver restarts the service, but only if a bearer token is configured.
+## What it does
 
-## Bridge API
+- Runs a foreground service with a media session. The media session makes the phone
+  show a media card.
+- Sets a remote volume provider. While the media card is active, the phone's volume
+  keys and the watch crown change the room volume, not the phone volume.
+- Turns play, pause, next and previous into HTTP commands.
+- Adds three custom actions: mute toggle, cycle room and lock room.
+- Polls `GET /v1/status` every 3 seconds while the media card is active, and every
+  10 seconds otherwise.
+- Copies volume, mute, power, source and now-playing data (title, artist, app, play
+  state) into the media card.
+- Hides the media card after 3 idle polls when nothing plays. A small silent
+  notification stays. Turn on **Always show controls** to keep the card visible.
+- Queues volume changes and sends at most one every 200 ms. A status poll does not
+  overwrite a volume change that is still queued, so the slider does not jump back.
+- Copies the bridge's active room on each poll. A room change from another remote
+  shows up in the app.
+- Restarts the service after a reboot or app update, but only when a token is set.
 
-All calls need `Authorization: Bearer <token>`. Plain HTTP on the LAN, default port 8765.
+## Rooms and lock
 
-| Call | Purpose |
+The bridge controls two rooms: **Upstairs** and **Downstairs**.
+
+**Cycle room** switches the active room. **Lock room** stops the app from cycling. The
+notification then shows `(locked)`. The lock is a setting in the app.
+
+## Requirements
+
+- Android 11 (API 30) or newer.
+- A Control4 controller with the Media Remote Bridge driver.
+- The bridge `Server Port` (default 8765) and `Server Token`.
+
+## Set up the bridge
+
+The driver lives in [nightcinder/Control4-Drivers](https://github.com/nightcinder/Control4-Drivers),
+folder `drivers/media-remote-bridge-untested`. In Composer, set `Server Port`,
+`Server Token`, `Upstairs Device ID` and `Downstairs Device ID`.
+
+The app works with driver 0.4.4. Volume fields need driver 0.3.0 or newer. Now-playing
+fields need driver 0.4.0 or newer. Older drivers still work; the app skips fields that
+are missing.
+
+## Set up the phone app
+
+1. Install the app (see Build and install).
+2. Open the app. Enter the controller address, port and bearer token.
+3. Pick the active room. Turn on **Lock room** or **Always show controls** if you want
+   them.
+4. Tap **Save**.
+5. Tap **Test connection**. The app shows the bridge version and the active room.
+6. Tap **Start media session**.
+
+The app stores the address, port, room and switches in DataStore. It stores the token
+in EncryptedSharedPreferences.
+
+## How it talks to the bridge
+
+Every call uses the header `Authorization: Bearer <token>`. Traffic is plain HTTP on
+the local network.
+
+| Call | What it does |
 |---|---|
-| `GET /v1/status` | active room, power, volume, mute, source, lock, now-playing fields |
-| `POST /v1/command/<name>` | `play`, `pause`, `toggle`, `next`, `prev`, `mute`, `unmute`, `volume_up`, `volume_down`, `volume_set?level=N`, `set_active_room?room=Upstairs` |
+| `GET /v1/status` | Returns the active room, power, volume, mute, source, lock and now-playing fields. |
+| `POST /v1/command/<name>` | Runs one command. |
 
-Newer status fields (volume 0.3.0+, now-playing 0.4.0+ of the driver) are optional;
-the app copes with a bridge that does not report them. Use a current driver build
-(0.4.4 at the time of writing).
+Command names: `play`, `pause`, `toggle`, `next`, `prev`, `mute`, `unmute`,
+`volume_up`, `volume_down`, `volume_set?level=N` (0-100) and
+`set_active_room?room=Upstairs|Downstairs`.
 
-## Settings
+The app reads these status fields: `version`, `active_room`, `power`, `volume`,
+`muted`, `source`, `lock_room`, `now_playing`, `np_title`, `np_artist`, `np_app` and
+`np_playing`.
 
-Address, port, active room, room lock and Always show controls are stored in DataStore.
-The bearer token is stored in EncryptedSharedPreferences. The settings screen has
-**Test connection** and **Start media session**. A Wi-Fi diagnostics screen lists
-nearby APs with 802.11mc/az responder flags and WifiRttManager availability (groundwork
-for room detection by location).
+## Screens
 
-## Build
+The settings screen has the controller address, port, token, active room, room lock,
+**Always show controls**, **Save**, **Test connection** and **Start media session**.
 
-Open in Android Studio, or run `./gradlew assembleDebug`. Needs JDK 17+ and the Android
-SDK (compileSdk 35, minSdk 30, targetSdk 35). The app id is `com.nightcinder.c4mediaremote`.
-A logging `StubControllerClient` exists for debugging (`USE_STUB_CONTROLLER` in
-`MediaRemoteService`); release behaviour uses `HttpControllerClient`.
+The diagnostics screen lists nearby Wi-Fi access points. It shows whether the phone
+has WifiRttManager, and whether each access point is an 802.11mc or 802.11az responder.
+This screen is groundwork for room detection by location. The app does not use it yet.
 
-## Status and caveats
+## Build and install
 
-- Working: real HTTP client, now-playing, volume, mute, room cycle/lock, polling, auto-hide.
-- Cleartext HTTP is allowed for all hosts in `network_security_config.xml` because the
-  controller is a user-entered LAN IP. Narrow it or move the bridge to HTTPS before any release.
-- Wear OS app, room auto-follow by location (BLE beacons or Wi-Fi RTT), and more
-  on-device testing are still open. See [PLAN.md](PLAN.md).
+Open the project in Android Studio, or use Gradle from a terminal. You need JDK 17 or
+newer and the Android SDK with API 35.
+
+```
+./gradlew assembleDebug
+```
+
+The APK is at `app/build/outputs/apk/debug/app-debug.apk`.
+
+Install it on a connected phone:
+
+```
+./gradlew installDebug
+```
+
+Or install the APK directly:
+
+```
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+The app id is `com.nightcinder.c4mediaremote`. The version is 0.1.0.
+
+For debugging, `MediaRemoteService` has a `USE_STUB_CONTROLLER` switch. When it is
+true, the app sends every call to `StubControllerClient` and no network call leaves
+the phone. Keep it false for real use.
+
+## Current state
+
+- Working: HTTP client, now-playing, volume, mute, room cycle and lock, polling and
+  auto-hide.
+- The repo has no automated tests and no CI workflow.
+- Cleartext HTTP is allowed for all hosts in `network_security_config.xml`. The
+  controller address is a user-entered local IP, and the network security config
+  cannot match IP ranges. Narrow this or move the bridge to HTTPS before a release.
+- A Wear OS app is not built yet. Watch controls work through the phone's media
+  session.
+- Automatic room following by location is not built.
+- More on-device testing of the media session, volume provider and Wi-Fi RTT flags is
+  still open.
+
+See [PLAN.md](PLAN.md).
