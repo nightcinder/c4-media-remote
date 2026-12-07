@@ -75,6 +75,10 @@ fun SettingsScreen(repo: SettingsRepository, onStartSession: () -> Unit) {
             onValueChange = { address = it },
             label = { Text("Controller address (IP or host)") },
             singleLine = true,
+            isError = loaded && address.isBlank(),
+            supportingText = {
+                if (loaded && address.isBlank()) Text("Required: enter the controller address")
+            },
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -133,7 +137,7 @@ fun SettingsScreen(repo: SettingsRepository, onStartSession: () -> Unit) {
         ) { Text("Save") }
 
         Button(
-            enabled = loaded && !testing,
+            enabled = loaded && !testing && address.isNotBlank(),
             onClick = {
                 testing = true
                 testResult = "Testing..."

@@ -31,9 +31,13 @@ data class AppSettings(
     /** When true the media card is always shown, even when nothing is playing. */
     val alwaysShowControls: Boolean = false,
 ) {
+    /** True when a controller address has been entered. */
+    val hasAddress: Boolean get() = address.isNotBlank()
+
     companion object {
         const val DEFAULT_PORT = 8765
-        const val DEFAULT_ADDRESS = "172.21.1.152"
+        /** Empty until the user enters the controller address. */
+        const val DEFAULT_ADDRESS = ""
     }
 }
 

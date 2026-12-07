@@ -25,6 +25,7 @@ import com.nightcinder.c4mediaremote.data.SettingsRepository
 import com.nightcinder.c4mediaremote.net.ControllerClient
 import com.nightcinder.c4mediaremote.net.HttpControllerClient
 import com.nightcinder.c4mediaremote.net.StubControllerClient
+import com.nightcinder.c4mediaremote.net.UnconfiguredControllerClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -358,8 +359,9 @@ class MediaRemoteService : Service() {
 
     private suspend fun buildClient(): ControllerClient {
         val s = settings.settings.first()
-        val baseUrl = "http://${s.address}:${s.port}"
         val token = settings.loadToken()
+        if (!s.hasAddress) return UnconfiguredControllerClient()
+        val baseUrl = "http://${s.address}:${s.port}"
         return if (USE_STUB_CONTROLLER) {
             StubControllerClient(baseUrl, token)
         } else {
