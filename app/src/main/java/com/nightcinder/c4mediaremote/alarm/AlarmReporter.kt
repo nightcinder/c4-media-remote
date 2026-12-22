@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -51,6 +52,11 @@ class AlarmReporter(
     private val loop = SendLoop()
     private var config = AlarmConfig(enabled = false, address = "", port = 0, token = "")
     private var listening = false
+
+    /** Held from a heartbeat to the end of its send attempt; the timeout covers a send that never starts. */
+    private val heartbeatLock = appContext.getSystemService(PowerManager::class.java)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "c4mediaremote:alarm-heartbeat")
+        .apply { setReferenceCounted(false) }
     private var lastLogged: String? = null
 
     private val receiver = object : BroadcastReceiver() {
@@ -58,6 +64,8 @@ class AlarmReporter(
             when (intent.action) {
                 Intent.ACTION_SCREEN_ON -> loop.retryNow()
                 ACTION_HEARTBEAT -> {
+                    // The alarm keeps the CPU awake only until onReceive returns; the send runs after it.
+                    heartbeatLock.acquire(HEARTBEAT_LOCK_MS)
                     scheduleHeartbeat()
                     loop.trigger()
                 }
@@ -81,7 +89,7 @@ class AlarmReporter(
 
     init {
         // Keep last: the coroutine starts at once and uses the fields above.
-        scope.launch { loop.run(::configure, ::send, ::showNextAlarm) }
+        scope.launch { loop.run(::configure, ::sendAndRelease, ::onBlockedTrigger) }
     }
 
     /** True when the wake light is on and set up, as of the last read of the settings. */
@@ -93,6 +101,7 @@ class AlarmReporter(
     fun close() {
         scope.cancel()
         stopListening()
+        releaseHeartbeatLock()
         AlarmState.status.value = AlarmStatus(AlarmStatus.Mode.NOT_RUNNING)
     }
 
@@ -107,6 +116,22 @@ class AlarmReporter(
         val on = mode == AlarmStatus.Mode.ON
         if (on) startListening() else stopListening()
         return on
+    }
+
+    private suspend fun sendAndRelease(): Outcome =
+        try {
+            send()
+        } finally {
+            releaseHeartbeatLock()
+        }
+
+    private fun onBlockedTrigger() {
+        showNextAlarm()
+        releaseHeartbeatLock()
+    }
+
+    private fun releaseHeartbeatLock() {
+        if (heartbeatLock.isHeld) heartbeatLock.release()
     }
 
     private suspend fun send(): Outcome {
@@ -172,5 +197,7 @@ class AlarmReporter(
         const val TAG = "AlarmReporter"
         const val ACTION_HEARTBEAT = "com.nightcinder.c4mediaremote.action.ALARM_HEARTBEAT"
         const val HEARTBEAT_MS = 6 * 60 * 60_000L
+        /** Longer than one send attempt (connect and read timeouts together). */
+        const val HEARTBEAT_LOCK_MS = 20_000L
     }
 }
