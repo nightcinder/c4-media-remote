@@ -30,6 +30,8 @@ data class AlarmConfig(
     val address: String,
     val port: Int,
     val token: String,
+    /** Fingerprint of the server's certificate. Null means plain HTTP. */
+    val pin: String? = null,
 ) {
     /** True when there is somewhere to send and a token to send with. */
     val isSetUp: Boolean get() = address.isNotBlank() && token.isNotBlank()
@@ -163,7 +165,7 @@ class AlarmReporter(
         val body = alarmPayload(next.triggerMs, next.packageName, System.currentTimeMillis())
         val open = route()
         val attempt = withContext(Dispatchers.IO) {
-            sendAlarm(open, target.address, target.port, target.token, body)
+            sendAlarm(open, target.address, target.port, target.token, body, target.pin)
         }
         val result = SendResult(attempt.outcome, attempt.httpCode, System.currentTimeMillis())
         AlarmState.status.value = AlarmState.status.value.copy(result = result)

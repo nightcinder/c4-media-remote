@@ -30,6 +30,7 @@ import com.nightcinder.c4mediaremote.net.HttpControllerClient
 import com.nightcinder.c4mediaremote.net.StubControllerClient
 import com.nightcinder.c4mediaremote.net.UnconfiguredControllerClient
 import com.nightcinder.c4mediaremote.net.homeGate
+import com.nightcinder.c4mediaremote.net.serverUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -442,11 +443,11 @@ class MediaRemoteService : Service() {
         val s = settings.settings.first()
         val token = settings.loadToken()
         if (!s.hasAddress) return UnconfiguredControllerClient()
-        val baseUrl = "http://${s.address}:${s.port}"
+        val baseUrl = serverUrl(s.address, s.port, s.pin)
         return if (USE_STUB_CONTROLLER) {
             StubControllerClient(baseUrl, token)
         } else {
-            HttpControllerClient(baseUrl, token, gate::opener)
+            HttpControllerClient(baseUrl, token, gate::opener, s.pin)
         }
     }
 

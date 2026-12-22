@@ -36,6 +36,12 @@ data class AppSettings(
     val alarmEnabled: Boolean = false,
     val alarmAddress: String = "",
     val alarmPort: Int = DEFAULT_ALARM_PORT,
+    /**
+     * Fingerprint of the trusted certificate of each server; null means plain HTTP. Not part
+     * of [SettingsRepository.save]: see [SettingsRepository.trust].
+     */
+    val pin: String? = null,
+    val alarmPin: String? = null,
 ) {
     /** True when a controller address has been entered. */
     val hasAddress: Boolean get() = address.isNotBlank()
@@ -43,10 +49,16 @@ data class AppSettings(
     companion object {
         const val DEFAULT_PORT = 8765
         const val DEFAULT_ALARM_PORT = 8733
+        /** The servers' default TLS ports, for the hint only: the app never changes a port. */
+        const val DEFAULT_TLS_PORT = 8767
+        const val DEFAULT_ALARM_TLS_PORT = 8734
         /** Empty until the user enters the controller address. */
         const val DEFAULT_ADDRESS = ""
     }
 }
+
+/** The two servers the app talks to. */
+enum class Server { BRIDGE, ALARM }
 
 private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
@@ -68,6 +80,8 @@ class SettingsRepository(context: Context) {
     private val keyAlarmAddress = stringPreferencesKey("alarm_address")
     private val keyAlarmPort = intPreferencesKey("alarm_port")
     private val keyHomeNetwork = stringPreferencesKey("home_network")
+    private val keyPin = stringPreferencesKey("controller_pin")
+    private val keyAlarmPin = stringPreferencesKey("alarm_pin")
 
     /** The saved home network (see HomeGate), or null when none is saved. Not part of [save]. */
     val homeNetwork: Flow<String?> = store.data.map { it[keyHomeNetwork] }
@@ -83,6 +97,8 @@ class SettingsRepository(context: Context) {
             alarmEnabled = p[keyAlarmEnabled] ?: false,
             alarmAddress = p[keyAlarmAddress].orEmpty(),
             alarmPort = p[keyAlarmPort] ?: AppSettings.DEFAULT_ALARM_PORT,
+            pin = p[keyPin],
+            alarmPin = p[keyAlarmPin],
         )
     }
 
@@ -97,6 +113,31 @@ class SettingsRepository(context: Context) {
             p[keyAlarmAddress] = settings.alarmAddress
             p[keyAlarmPort] = settings.alarmPort
         }
+    }
+
+    /**
+     * Trusts the certificate that [address]:[port] showed. The three are saved together, so
+     * the pin and the port it needs take effect at the same moment.
+     */
+    suspend fun trust(server: Server, address: String, port: Int, pin: String) {
+        store.edit { p ->
+            when (server) {
+                Server.BRIDGE -> {
+                    p[keyAddress] = address
+                    p[keyPort] = port
+                    p[keyPin] = pin
+                }
+                Server.ALARM -> {
+                    p[keyAlarmAddress] = address
+                    p[keyAlarmPort] = port
+                    p[keyAlarmPin] = pin
+                }
+            }
+        }
+    }
+
+    suspend fun removePin(server: Server) {
+        store.edit { it.remove(if (server == Server.BRIDGE) keyPin else keyAlarmPin) }
     }
 
     suspend fun loadHomeNetwork(): String? = homeNetwork.first()
@@ -131,7 +172,7 @@ class SettingsRepository(context: Context) {
 
     suspend fun loadAlarmConfig(): AlarmConfig {
         val s = settings.first()
-        return AlarmConfig(s.alarmEnabled, s.alarmAddress, s.alarmPort, loadAlarmToken())
+        return AlarmConfig(s.alarmEnabled, s.alarmAddress, s.alarmPort, loadAlarmToken(), s.alarmPin)
     }
 
     private val tokenPrefs: SharedPreferences by lazy {
