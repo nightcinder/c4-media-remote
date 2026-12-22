@@ -21,7 +21,7 @@ controls the Upstairs or Downstairs room.
 - Copies volume, mute, power, source and now-playing data (title, artist, app, play
   state) into the media card.
 - Hides the media card after 3 idle polls when nothing plays. A small silent
-  notification stays. Turn on **Always show controls** to keep the card visible.
+  notification stays (you can turn off its "Media remote idle" category). Turn on **Always show controls** to keep the card visible.
 - Queues volume changes and sends at most one every 200 ms. A status poll does not
   overwrite a volume change that is still queued, so the slider does not jump back.
 - Copies the bridge's active room on each poll. A room change from another remote
@@ -114,7 +114,7 @@ Or install the APK directly:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The app id is `com.nightcinder.c4mediaremote`. The version is 0.1.0.
+The app id is `com.nightcinder.c4mediaremote`. The version is 0.1.1.
 
 For debugging, `MediaRemoteService` has a `USE_STUB_CONTROLLER` switch. When it is
 true, the app sends every call to `StubControllerClient` and no network call leaves

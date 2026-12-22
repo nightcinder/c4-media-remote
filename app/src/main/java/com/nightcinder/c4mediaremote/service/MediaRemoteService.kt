@@ -69,6 +69,8 @@ class MediaRemoteService : Service() {
     @Volatile private var mediaActive = false
     /** Consecutive status polls without now-playing data (debounce for the switch to IDLE). */
     private var idleStreak = 0
+    /** Guards mediaActive together with the notification posted for it, so a late refresh cannot repost the media card. */
+    private val notificationLock = Any()
 
     private val volumeOps = Channel<VolumeOp>(Channel.UNLIMITED)
 
@@ -315,7 +317,7 @@ class MediaRemoteService : Service() {
         if (wantActive != mediaActive) setMediaActive(wantActive)
     }
 
-    private fun setMediaActive(active: Boolean) {
+    private fun setMediaActive(active: Boolean) = synchronized(notificationLock) {
         mediaActive = active
         session.isActive = active
         Log.i(TAG, if (active) "state: ACTIVE" else "state: IDLE")
@@ -327,10 +329,15 @@ class MediaRemoteService : Service() {
         }
     }
 
-    private fun promoteToForeground() {
+    /**
+     * The media card and the idle notification use different ids. Moving the foreground service to
+     * the other id makes Android remove the previous notification. With one shared id, Android drops
+     * the idle update when the user has turned off the idle channel, and the media card stays up.
+     */
+    private fun promoteToForeground() = synchronized(notificationLock) {
         ServiceCompat.startForeground(
             this,
-            NOTIFICATION_ID,
+            if (mediaActive) MEDIA_NOTIFICATION_ID else IDLE_NOTIFICATION_ID,
             buildNotification(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
         )
@@ -402,8 +409,9 @@ class MediaRemoteService : Service() {
         updatePlaybackState()
     }
 
-    private fun refreshNotification() {
-        notificationManager.notify(NOTIFICATION_ID, buildNotification())
+    /** Updates the media card. The idle notification never changes, so there is nothing to refresh while IDLE. */
+    private fun refreshNotification() = synchronized(notificationLock) {
+        if (mediaActive) notificationManager.notify(MEDIA_NOTIFICATION_ID, buildNotification())
     }
 
     private fun buildPlaybackState(): PlaybackStateCompat =
@@ -544,7 +552,8 @@ class MediaRemoteService : Service() {
         private const val TAG = "MediaRemoteService"
         private const val CHANNEL_ID = "media_remote"
         private const val IDLE_CHANNEL_ID = "media_remote_idle"
-        private const val NOTIFICATION_ID = 1
+        private const val MEDIA_NOTIFICATION_ID = 1
+        private const val IDLE_NOTIFICATION_ID = 2
 
         const val ACTION_STOP = "com.nightcinder.c4mediaremote.action.STOP"
         const val ACTION_MUTE_TOGGLE = "mute_toggle"
