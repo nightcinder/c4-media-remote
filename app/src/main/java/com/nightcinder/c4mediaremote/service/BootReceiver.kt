@@ -13,8 +13,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Restarts [MediaRemoteService] after a reboot or an app update, but only when a
- * bridge token has been configured. Without a token the service has nothing to
- * talk to, so it is left stopped until the user opens the app.
+ * bridge token has been configured or the wake light is on with an address and token.
+ * Otherwise the service has nothing to talk to, so it is left stopped until the user
+ * opens the app.
  */
 class BootReceiver : BroadcastReceiver() {
 
@@ -27,12 +28,14 @@ class BootReceiver : BroadcastReceiver() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope.launch {
             try {
-                val hasToken = SettingsRepository(appContext).loadToken().isNotBlank()
-                if (hasToken) {
+                val repo = SettingsRepository(appContext)
+                val wanted = repo.loadToken().isNotBlank() ||
+                    repo.loadAlarmConfig().let { it.enabled && it.isSetUp }
+                if (wanted) {
                     MediaRemoteService.start(appContext)
                     Log.i(TAG, "Started MediaRemoteService after $action")
                 } else {
-                    Log.i(TAG, "No token configured; not starting MediaRemoteService after $action")
+                    Log.i(TAG, "Nothing configured; not starting MediaRemoteService after $action")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start MediaRemoteService after $action: ${e.javaClass.simpleName}")

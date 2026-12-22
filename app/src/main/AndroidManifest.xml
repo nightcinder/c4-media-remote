@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Keeps the CPU awake while the 6-hourly wake light report is sent. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- neverForLocation is intentionally NOT set: the diagnostics screen reads scan results. -->
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
     <!-- Wi-Fi scan results need location permission on API 30-32. -->
@@ -50,7 +52,7 @@
             </intent-filter>
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Phone and watch media controls for a home Control4 system" />
+                android:value="Phone and watch media controls for a home Control4 system, and sending the next alarm time to a home wake light server" />
         </service>
 
         <receiver
