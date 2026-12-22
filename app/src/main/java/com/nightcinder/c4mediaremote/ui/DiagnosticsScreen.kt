@@ -111,10 +111,10 @@ fun DiagnosticsScreen() {
 @Composable
 private fun ApRow(ap: ScanResult) {
     val ssid = ap.SSID.ifBlank { "<hidden>" }
-    val azText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    val azText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
         yesNo(ap.is80211azNtbResponder())
     } else {
-        "n/a (needs API 33+)"
+        "n/a (needs API 35+)"
     }
     Column {
         Text("$ssid (${ap.level} dBm)", style = MaterialTheme.typography.titleSmall)
