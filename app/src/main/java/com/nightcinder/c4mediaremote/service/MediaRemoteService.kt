@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Network
 import android.os.Bundle
 import android.os.IBinder
 import android.support.v4.media.MediaMetadataCompat
@@ -24,9 +25,11 @@ import com.nightcinder.c4mediaremote.alarm.AlarmReporter
 import com.nightcinder.c4mediaremote.data.Room
 import com.nightcinder.c4mediaremote.data.SettingsRepository
 import com.nightcinder.c4mediaremote.net.ControllerClient
+import com.nightcinder.c4mediaremote.net.HomeGate
 import com.nightcinder.c4mediaremote.net.HttpControllerClient
 import com.nightcinder.c4mediaremote.net.StubControllerClient
 import com.nightcinder.c4mediaremote.net.UnconfiguredControllerClient
+import com.nightcinder.c4mediaremote.net.homeGate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +55,7 @@ class MediaRemoteService : Service() {
     private lateinit var session: MediaSessionCompat
     private lateinit var notificationManager: NotificationManager
     private lateinit var alarmReporter: AlarmReporter
+    private lateinit var gate: HomeGate<Network>
 
     @Volatile private var muted = false
     @Volatile private var roomLocked = false
@@ -164,9 +168,10 @@ class MediaRemoteService : Service() {
             isActive = false
         }
         updateMetadata()
+        gate = homeGate(this, settings::loadHomeNetwork)
         startVolumeWorker()
         startStatusPolling()
-        alarmReporter = AlarmReporter(this, settings::loadAlarmConfig)
+        alarmReporter = AlarmReporter(this, settings::loadAlarmConfig, gate::opener)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -305,8 +310,8 @@ class MediaRemoteService : Service() {
 
     /**
      * Polls the bridge once on start and then every STATUS_POLL_INTERVAL_MS. Without a
-     * bridge address and token there is no poll, only a check for them every
-     * IDLE_POLL_INTERVAL_MS.
+     * bridge address and token, or away from the home network, there is no poll, only a
+     * check for them every IDLE_POLL_INTERVAL_MS.
      */
     private fun startStatusPolling() {
         scope.launch {
@@ -358,7 +363,8 @@ class MediaRemoteService : Service() {
     }
 
     private suspend fun hasBridge(): Boolean = runCatching {
-        settings.settings.first().hasAddress && settings.loadToken().isNotBlank()
+        settings.settings.first().hasAddress && settings.loadToken().isNotBlank() &&
+            gate.opener() != null
     }.getOrDefault(false)
 
     /** No bridge to talk to: only the idle notification, and no connection error. */
@@ -440,7 +446,7 @@ class MediaRemoteService : Service() {
         return if (USE_STUB_CONTROLLER) {
             StubControllerClient(baseUrl, token)
         } else {
-            HttpControllerClient(baseUrl, token)
+            HttpControllerClient(baseUrl, token, gate::opener)
         }
     }
 

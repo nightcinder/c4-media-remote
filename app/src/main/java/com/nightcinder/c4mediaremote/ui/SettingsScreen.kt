@@ -40,6 +40,7 @@ import com.nightcinder.c4mediaremote.data.AppSettings
 import com.nightcinder.c4mediaremote.data.Room
 import com.nightcinder.c4mediaremote.data.SettingsRepository
 import com.nightcinder.c4mediaremote.net.HttpControllerClient
+import com.nightcinder.c4mediaremote.net.homeGate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Date
@@ -67,6 +68,10 @@ fun SettingsScreen(
     var alarmToken by remember { mutableStateOf("") }
     var savedAlarmEnabled by remember { mutableStateOf(false) }
     val alarmStatus by AlarmState.status.collectAsState()
+    val context = LocalContext.current
+    val gate = remember { homeGate(context, repo::loadHomeNetwork) }
+    val home by repo.homeNetwork.collectAsState(initial = null)
+    var homeMessage by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         val s = repo.settings.first()
@@ -180,7 +185,7 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        if (loaded) Text(alarmStatusText(LocalContext.current, alarmStatus, savedAlarmEnabled))
+        if (loaded) Text(alarmStatusText(context, alarmStatus, savedAlarmEnabled))
 
         Button(
             enabled = loaded,
@@ -212,6 +217,46 @@ fun SettingsScreen(
             },
         ) { Text("Save") }
 
+        Text("Home network", style = MaterialTheme.typography.titleLarge)
+
+        if (loaded) {
+            Text(
+                home?.let { "Tokens and the next alarm are sent only on this Wi-Fi: $it" }
+                    ?: "Not set. Tokens and the next alarm are sent on any network.",
+            )
+        }
+
+        Button(
+            enabled = loaded,
+            onClick = {
+                scope.launch {
+                    val id = gate.currentId()
+                    if (id == null) {
+                        homeMessage = "Not saved. Connect to the home Wi-Fi first. " +
+                            "Its router must give the phone a domain name of its own."
+                    } else {
+                        repo.saveHomeNetwork(id)
+                        homeMessage = ""
+                        if (savedAlarmEnabled) onAlarmSettingsSaved()
+                    }
+                }
+            },
+        ) { Text("This Wi-Fi is home") }
+
+        if (home != null) {
+            Button(
+                onClick = {
+                    scope.launch {
+                        repo.saveHomeNetwork(null)
+                        homeMessage = ""
+                        if (savedAlarmEnabled) onAlarmSettingsSaved()
+                    }
+                },
+            ) { Text("Forget home network") }
+        }
+
+        if (homeMessage.isNotEmpty()) Text(homeMessage)
+
         Button(
             enabled = loaded && !testing && address.isNotBlank(),
             onClick = {
@@ -223,6 +268,7 @@ fun SettingsScreen(
                     val client = HttpControllerClient(
                         "http://${address.trim()}:$parsedPort",
                         token.trim(),
+                        gate::opener,
                     )
                     testResult = client.status().fold(
                         onSuccess = { s ->

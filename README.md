@@ -20,8 +20,9 @@ The app can also send the phone's next alarm to a wake light server. See
 - Turns play, pause, next and previous into HTTP commands.
 - Adds three custom actions: mute toggle, cycle room and lock room.
 - Polls `GET /v1/status` every 3 seconds while the media card is active, and every
-  10 seconds otherwise. Without a bridge address and token it does not poll, and only
-  the small silent notification stays.
+  10 seconds otherwise. Without a bridge address and token, or away from the
+  [home network](#home-network), it does not poll, and only the small silent
+  notification stays.
 - Copies volume, mute, power, source and now-playing data (title, artist, app, play
   state) into the media card.
 - Hides the media card after 3 idle polls when nothing plays. A small silent
@@ -66,10 +67,37 @@ are missing.
    them.
 4. Tap **Save**.
 5. Tap **Test connection**. The app shows the bridge version and the active room.
-6. Tap **Start media session**.
+6. On the home Wi-Fi, tap **This Wi-Fi is home**. See [Home network](#home-network).
+7. Tap **Start media session**.
 
 The app stores the addresses, ports, room and switches in DataStore. It stores the
 tokens in EncryptedSharedPreferences.
+
+## Home network
+
+Both servers use plain HTTP, so anyone who receives a request can read the token in
+it. Connect the phone to the home Wi-Fi and tap **This Wi-Fi is home** once. From then
+on the app sends the two tokens and the next alarm only on that Wi-Fi. Anywhere else,
+also on mobile data, it sends nothing and does not poll. **Test connection** follows
+the same rule.
+
+**Until you tap it, there is no check, and the app sends on any network.**
+
+The app saves what the router tells the phone: domain name (DHCP), IPv4 subnet,
+gateway and DNS servers. All four must match. This needs no location permission. A
+router that gives no domain name, or a common one such as `lan` or `localdomain`,
+cannot be saved. If you change one of the four on the router, tap the button again.
+**Forget home network** removes the check.
+
+Limits:
+
+- This tells home apart from a network that uses the same private addresses. It does
+  not stop someone who copies all four values on purpose.
+- It does not stop someone on the home network from reading the traffic.
+- The full fix for both is TLS on the two servers. The app does not do that yet.
+- A VPN does not count as home. With the phone on the home Wi-Fi, the app talks to the
+  servers over that Wi-Fi, not through the VPN. A VPN that blocks this stops the app
+  from reaching them.
 
 ## Wake light
 
@@ -95,7 +123,8 @@ one next alarm, from any app. The app sends it as it is, and the server decides 
 alarms count.
 
 It sends when the service starts, when the next alarm, the time or the time zone
-changes, when the default network changes, when you tap **Save**, and every 6 hours.
+changes, when the default network changes, when a Wi-Fi network connects, when you tap
+**Save**, and every 6 hours.
 The server's answer decides what happens next:
 
 | Answer | The app |
@@ -105,7 +134,9 @@ The server's answer decides what happens next:
 | 400 | Waits for the next of the events above. |
 | Anything else, or none | Retries after 30 seconds, doubling up to 15 minutes, and also when the screen turns on. |
 
-Away from home the sends just fail quietly. There is no extra notification.
+Away from the [home network](#home-network) nothing is sent, and there are no timed
+retries. The app tries again when a Wi-Fi network connects or the screen turns on.
+There is no extra notification.
 
 While Wake light is on and set up, **Stop** on the media card only hides the card and
 its controls. The service, the small silent notification and Wake light keep running.
@@ -118,7 +149,7 @@ Turning the switch off sends nothing, so the server still has the last alarm it 
 ## How it talks to the bridge
 
 Every call uses the header `Authorization: Bearer <token>`. Traffic is plain HTTP on
-the local network.
+the local network. See [Home network](#home-network).
 
 | Call | What it does |
 |---|---|
@@ -136,8 +167,8 @@ The app reads these status fields: `version`, `active_room`, `power`, `volume`,
 ## Screens
 
 The settings screen has the controller address, port, token, active room, room lock,
-**Always show controls**, the **Wake light** section, **Save**, **Test connection** and
-**Start media session**.
+**Always show controls**, the **Wake light** section, **Save**, the **Home network**
+section, **Test connection** and **Start media session**.
 
 The diagnostics screen lists nearby Wi-Fi access points. It shows whether the phone
 has WifiRttManager, and whether each access point is an 802.11mc or 802.11az responder.
@@ -176,13 +207,13 @@ Wake light is not affected. Keep it false for real use.
 
 - Working: HTTP client, now-playing, volume, mute, room cycle and lock, polling and
   auto-hide.
-- JVM unit tests cover the Wake light payload, send and retry logic
-  (`./gradlew testDebugUnitTest`). There are no device tests and no CI workflow.
+- JVM unit tests cover the Wake light payload, send and retry logic, and the home
+  network check (`./gradlew testDebugUnitTest`). There are no device tests and no CI workflow.
 - Cleartext HTTP is allowed for all hosts in `network_security_config.xml`. The
   controller address is a user-entered local IP, and the network security config
   cannot match IP ranges. Narrow this or move the bridge to HTTPS before a release.
-- Wake light also uses plain HTTP, so its token can be read on the network. That
-  includes other networks: the app tries the saved address wherever the phone is.
+- Wake light also uses plain HTTP, so its token can be read on the home network, and
+  on other networks until the [home network](#home-network) is saved.
 - A Wear OS app is not built yet. Watch controls work through the phone's media
   session.
 - Automatic room following by location is not built.

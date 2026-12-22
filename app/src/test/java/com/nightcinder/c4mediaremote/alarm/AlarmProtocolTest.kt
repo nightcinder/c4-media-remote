@@ -68,7 +68,7 @@ class AlarmProtocolTest {
                 }
             }
 
-            val code = postAlarm("127.0.0.1", server.localPort, "test-token", """{"a":1}""")
+            val code = sendAlarm({ it.openConnection() }, "127.0.0.1", server.localPort, "test-token", """{"a":1}""").httpCode
             serving.join(5_000)
 
             assertEquals(403, code)
@@ -82,6 +82,6 @@ class AlarmProtocolTest {
     @Test
     fun postReturnsNullWhenTheConnectionIsRefused() {
         val freePort = ServerSocket(0).use { it.localPort }
-        assertNull(postAlarm("127.0.0.1", freePort, "test-token", "{}"))
+        assertNull(sendAlarm({ it.openConnection() }, "127.0.0.1", freePort, "test-token", "{}").httpCode)
     }
 }

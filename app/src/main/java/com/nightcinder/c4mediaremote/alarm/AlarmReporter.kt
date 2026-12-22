@@ -7,11 +7,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.nightcinder.c4mediaremote.net.Opener
+import com.nightcinder.c4mediaremote.net.homeNetworkId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,12 +41,14 @@ data class AlarmConfig(
 /**
  * Sends the phone's next alarm clock to the wake light server. Owned by MediaRemoteService:
  * create it in onCreate and [close] it in onDestroy, both on the main thread.
+ * [route] is HomeGate.opener: when it returns null, nothing is sent.
  *
  * Failures are quiet: no notification, and one log line each time the result changes.
  */
 class AlarmReporter(
     context: Context,
     private val loadConfig: suspend () -> AlarmConfig,
+    private val route: suspend () -> Opener?,
 ) {
     private val appContext = context.applicationContext
     private val alarmManager = appContext.getSystemService(AlarmManager::class.java)
@@ -76,6 +83,21 @@ class AlarmReporter(
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = loop.networkAvailable(network)
+    }
+
+    // Home Wi-Fi can join without becoming the default network, and its addresses, which the
+    // home check reads, can arrive after it does. Once per network and addresses, not per update.
+    private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
+        private val seen = mutableMapOf<Network, String>()
+
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+            val id = homeNetworkId(linkProperties).orEmpty()
+            if (seen.put(network, id) != id) loop.trigger()
+        }
+
+        override fun onLost(network: Network) {
+            seen.remove(network)
+        }
     }
 
     // An AlarmManager alarm, because a coroutine delay stands still while the phone sleeps.
@@ -139,10 +161,11 @@ class AlarmReporter(
         // Read now, at send time: a retry must carry the alarm as it is at that moment.
         val next = showNextAlarm()
         val body = alarmPayload(next.triggerMs, next.packageName, System.currentTimeMillis())
-        val code = withContext(Dispatchers.IO) {
-            postAlarm(target.address, target.port, target.token, body)
+        val open = route()
+        val attempt = withContext(Dispatchers.IO) {
+            sendAlarm(open, target.address, target.port, target.token, body)
         }
-        val result = SendResult(outcomeFor(code), code, System.currentTimeMillis())
+        val result = SendResult(attempt.outcome, attempt.httpCode, System.currentTimeMillis())
         AlarmState.status.value = AlarmState.status.value.copy(result = result)
         if (result.text != lastLogged) {
             lastLogged = result.text
@@ -173,6 +196,10 @@ class AlarmReporter(
         }
         ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         connectivity.registerDefaultNetworkCallback(networkCallback)
+        connectivity.registerNetworkCallback(
+            NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
+            wifiCallback,
+        )
         scheduleHeartbeat()
         listening = true
     }
@@ -181,6 +208,7 @@ class AlarmReporter(
         if (!listening) return
         appContext.unregisterReceiver(receiver)
         connectivity.unregisterNetworkCallback(networkCallback)
+        connectivity.unregisterNetworkCallback(wifiCallback)
         alarmManager.cancel(heartbeat)
         listening = false
     }

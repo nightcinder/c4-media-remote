@@ -1,5 +1,6 @@
 package com.nightcinder.c4mediaremote.alarm
 
+import com.nightcinder.c4mediaremote.net.Opener
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -17,6 +18,9 @@ enum class Outcome {
 
     /** Anything else: retry with backoff. */
     RETRY,
+
+    /** Not on the home network, so nothing was sent: no timed retry. */
+    AWAY,
 }
 
 /** [httpCode] is null when there was no HTTP response. */
@@ -49,15 +53,25 @@ fun alarmPayload(nextAlarmMs: Long?, packageName: String?, sentAtMs: Long): Stri
         .put("sent_at_ms", sentAtMs)
         .toString()
 
+/** The result of one attempt, and the HTTP status behind it, if there was one. */
+data class Attempt(val outcome: Outcome, val httpCode: Int?)
+
+/** Posts [body] when [open] is not null, that is, when the phone may send now. */
+fun sendAlarm(open: Opener?, address: String, port: Int, token: String, body: String): Attempt {
+    if (open == null) return Attempt(Outcome.AWAY, null)
+    val code = postAlarm(address, port, token, body, open)
+    return Attempt(outcomeFor(code), code)
+}
+
 /**
  * Blocking POST of [body]. Returns the HTTP status, or null when no response arrived.
  * Redirects are not followed, so a captive portal cannot pass for success or receive the token.
  */
-fun postAlarm(address: String, port: Int, token: String, body: String): Int? {
+private fun postAlarm(address: String, port: Int, token: String, body: String, open: Opener): Int? {
     var conn: HttpURLConnection? = null
     return try {
         val bytes = body.toByteArray(Charsets.UTF_8)
-        conn = URL("http://$address:$port/alarm").openConnection() as HttpURLConnection
+        conn = open(URL("http://$address:$port/alarm")) as HttpURLConnection
         conn.requestMethod = "POST"
         conn.connectTimeout = TIMEOUT_MS
         conn.readTimeout = TIMEOUT_MS

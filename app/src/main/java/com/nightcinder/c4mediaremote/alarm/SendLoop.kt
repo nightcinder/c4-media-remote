@@ -119,6 +119,11 @@ class SendLoop(private val backoff: Backoff = Backoff()) {
                         blockedOn = sentOn
                     }
                     Outcome.STORED, Outcome.REJECTED -> backoff.reset()
+                    // Still unsent, but no timer: a network trigger or the screen turning on tries again.
+                    Outcome.AWAY -> {
+                        pending = true
+                        backoff.reset()
+                    }
                 }
             }
 

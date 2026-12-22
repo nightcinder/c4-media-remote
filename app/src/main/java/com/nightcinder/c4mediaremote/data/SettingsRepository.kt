@@ -67,6 +67,10 @@ class SettingsRepository(context: Context) {
     private val keyAlarmEnabled = booleanPreferencesKey("alarm_enabled")
     private val keyAlarmAddress = stringPreferencesKey("alarm_address")
     private val keyAlarmPort = intPreferencesKey("alarm_port")
+    private val keyHomeNetwork = stringPreferencesKey("home_network")
+
+    /** The saved home network (see HomeGate), or null when none is saved. Not part of [save]. */
+    val homeNetwork: Flow<String?> = store.data.map { it[keyHomeNetwork] }
 
     val settings: Flow<AppSettings> = store.data.map { p ->
         AppSettings(
@@ -93,6 +97,12 @@ class SettingsRepository(context: Context) {
             p[keyAlarmAddress] = settings.alarmAddress
             p[keyAlarmPort] = settings.alarmPort
         }
+    }
+
+    suspend fun loadHomeNetwork(): String? = homeNetwork.first()
+
+    suspend fun saveHomeNetwork(id: String?) {
+        store.edit { p -> if (id == null) p.remove(keyHomeNetwork) else p[keyHomeNetwork] = id }
     }
 
     suspend fun setActiveRoom(room: Room) {
