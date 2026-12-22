@@ -1,5 +1,8 @@
 package com.nightcinder.c4mediaremote.ui
 
+import android.content.Context
+import android.text.format.DateFormat
+import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +22,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,18 +30,26 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.nightcinder.c4mediaremote.alarm.AlarmState
+import com.nightcinder.c4mediaremote.alarm.AlarmStatus
 import com.nightcinder.c4mediaremote.data.AppSettings
 import com.nightcinder.c4mediaremote.data.Room
 import com.nightcinder.c4mediaremote.data.SettingsRepository
 import com.nightcinder.c4mediaremote.net.HttpControllerClient
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.Date
 
 @Composable
-fun SettingsScreen(repo: SettingsRepository, onStartSession: () -> Unit) {
+fun SettingsScreen(
+    repo: SettingsRepository,
+    onStartSession: () -> Unit,
+    onAlarmSettingsSaved: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var loaded by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
@@ -49,6 +61,12 @@ fun SettingsScreen(repo: SettingsRepository, onStartSession: () -> Unit) {
     var message by remember { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf("") }
+    var alarmEnabled by remember { mutableStateOf(false) }
+    var alarmAddress by remember { mutableStateOf("") }
+    var alarmPort by remember { mutableStateOf(AppSettings.DEFAULT_ALARM_PORT.toString()) }
+    var alarmToken by remember { mutableStateOf("") }
+    var savedAlarmEnabled by remember { mutableStateOf(false) }
+    val alarmStatus by AlarmState.status.collectAsState()
 
     LaunchedEffect(Unit) {
         val s = repo.settings.first()
@@ -58,6 +76,11 @@ fun SettingsScreen(repo: SettingsRepository, onStartSession: () -> Unit) {
         locked = s.roomLocked
         alwaysOn = s.alwaysShowControls
         token = repo.loadToken()
+        alarmEnabled = s.alarmEnabled
+        savedAlarmEnabled = s.alarmEnabled
+        alarmAddress = s.alarmAddress
+        alarmPort = s.alarmPort.toString()
+        alarmToken = repo.loadAlarmToken()
         loaded = true
     }
 
@@ -123,14 +146,67 @@ fun SettingsScreen(repo: SettingsRepository, onStartSession: () -> Unit) {
             Text("Always show controls")
         }
 
+        Text("Wake light", style = MaterialTheme.typography.titleLarge)
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = alarmEnabled, onCheckedChange = { alarmEnabled = it })
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Send next alarm")
+        }
+
+        OutlinedTextField(
+            value = alarmAddress,
+            onValueChange = { alarmAddress = it },
+            label = { Text("Server address (IP or host)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+            value = alarmPort,
+            onValueChange = { alarmPort = it.filter(Char::isDigit).take(5) },
+            label = { Text("Port") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+            value = alarmToken,
+            onValueChange = { alarmToken = it },
+            label = { Text("Token") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (loaded) Text(alarmStatusText(LocalContext.current, alarmStatus, savedAlarmEnabled))
+
         Button(
             enabled = loaded,
             onClick = {
                 scope.launch {
                     val parsedPort = port.toIntOrNull()?.takeIf { it in 1..65535 }
                         ?: AppSettings.DEFAULT_PORT
-                    repo.save(AppSettings(address.trim(), parsedPort, room, locked, alwaysOn))
+                    val parsedAlarmPort = alarmPort.toIntOrNull()?.takeIf { it in 1..65535 }
+                        ?: AppSettings.DEFAULT_ALARM_PORT
+                    val alarmWasEnabled = repo.settings.first().alarmEnabled
+                    repo.save(
+                        AppSettings(
+                            address = address.trim(),
+                            port = parsedPort,
+                            activeRoom = room,
+                            roomLocked = locked,
+                            alwaysShowControls = alwaysOn,
+                            alarmEnabled = alarmEnabled,
+                            alarmAddress = alarmAddress.trim(),
+                            alarmPort = parsedAlarmPort,
+                        ),
+                    )
                     repo.saveToken(token.trim())
+                    repo.saveAlarmToken(alarmToken.trim())
+                    savedAlarmEnabled = alarmEnabled
+                    if (alarmEnabled || alarmWasEnabled) onAlarmSettingsSaved()
                     message = "Saved"
                 }
             },
@@ -178,3 +254,28 @@ fun SettingsScreen(repo: SettingsRepository, onStartSession: () -> Unit) {
         if (message.isNotEmpty()) Text(message)
     }
 }
+
+/** The wake light status line: the next alarm seen, its app, and the last send with its time. */
+private fun alarmStatusText(context: Context, status: AlarmStatus, savedEnabled: Boolean): String =
+    when (status.mode) {
+        AlarmStatus.Mode.NOT_RUNNING -> if (savedEnabled) "Not running. Tap Save to start." else "Off"
+        AlarmStatus.Mode.OFF -> "Off"
+        AlarmStatus.Mode.NOT_SET_UP -> "Enter the server address and token, then tap Save."
+        AlarmStatus.Mode.ON -> {
+            val seen = status.seen
+            val alarm = when {
+                seen == null -> "not read yet"
+                seen.triggerMs == null -> "none"
+                else -> DateUtils.formatDateTime(
+                    context,
+                    seen.triggerMs,
+                    DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_WEEKDAY or
+                        DateUtils.FORMAT_SHOW_TIME,
+                ) + " (${seen.packageName ?: "unknown app"})"
+            }
+            val result = status.result?.let {
+                "${it.text} ${DateFormat.getTimeFormat(context).format(Date(it.atMs))}"
+            } ?: "Not sent yet"
+            "Next alarm: $alarm\n$result"
+        }
+    }

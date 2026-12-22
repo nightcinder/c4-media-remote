@@ -11,8 +11,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKeys
+import com.nightcinder.c4mediaremote.alarm.AlarmConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
@@ -30,12 +32,17 @@ data class AppSettings(
     val roomLocked: Boolean = false,
     /** When true the media card is always shown, even when nothing is playing. */
     val alwaysShowControls: Boolean = false,
+    /** Wake light: send the phone's next alarm to a server. */
+    val alarmEnabled: Boolean = false,
+    val alarmAddress: String = "",
+    val alarmPort: Int = DEFAULT_ALARM_PORT,
 ) {
     /** True when a controller address has been entered. */
     val hasAddress: Boolean get() = address.isNotBlank()
 
     companion object {
         const val DEFAULT_PORT = 8765
+        const val DEFAULT_ALARM_PORT = 8733
         /** Empty until the user enters the controller address. */
         const val DEFAULT_ADDRESS = ""
     }
@@ -44,7 +51,7 @@ data class AppSettings(
 private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
 /**
- * Non-secret settings live in DataStore. The bearer token lives in
+ * Non-secret settings live in DataStore. The bearer token and the wake light token live in
  * EncryptedSharedPreferences (AES256-GCM master key in the Android Keystore).
  */
 class SettingsRepository(context: Context) {
@@ -57,6 +64,9 @@ class SettingsRepository(context: Context) {
     private val keyRoom = stringPreferencesKey("active_room")
     private val keyLock = booleanPreferencesKey("room_locked")
     private val keyAlwaysShow = booleanPreferencesKey("always_show_controls")
+    private val keyAlarmEnabled = booleanPreferencesKey("alarm_enabled")
+    private val keyAlarmAddress = stringPreferencesKey("alarm_address")
+    private val keyAlarmPort = intPreferencesKey("alarm_port")
 
     val settings: Flow<AppSettings> = store.data.map { p ->
         AppSettings(
@@ -66,6 +76,9 @@ class SettingsRepository(context: Context) {
                 ?: Room.UPSTAIRS,
             roomLocked = p[keyLock] ?: false,
             alwaysShowControls = p[keyAlwaysShow] ?: false,
+            alarmEnabled = p[keyAlarmEnabled] ?: false,
+            alarmAddress = p[keyAlarmAddress].orEmpty(),
+            alarmPort = p[keyAlarmPort] ?: AppSettings.DEFAULT_ALARM_PORT,
         )
     }
 
@@ -76,6 +89,9 @@ class SettingsRepository(context: Context) {
             p[keyRoom] = settings.activeRoom.name
             p[keyLock] = settings.roomLocked
             p[keyAlwaysShow] = settings.alwaysShowControls
+            p[keyAlarmEnabled] = settings.alarmEnabled
+            p[keyAlarmAddress] = settings.alarmAddress
+            p[keyAlarmPort] = settings.alarmPort
         }
     }
 
@@ -95,6 +111,19 @@ class SettingsRepository(context: Context) {
         tokenPrefs.edit().putString(KEY_TOKEN, token).apply()
     }
 
+    suspend fun loadAlarmToken(): String = withContext(Dispatchers.IO) {
+        tokenPrefs.getString(KEY_ALARM_TOKEN, "").orEmpty()
+    }
+
+    suspend fun saveAlarmToken(token: String) = withContext(Dispatchers.IO) {
+        tokenPrefs.edit().putString(KEY_ALARM_TOKEN, token).apply()
+    }
+
+    suspend fun loadAlarmConfig(): AlarmConfig {
+        val s = settings.first()
+        return AlarmConfig(s.alarmEnabled, s.alarmAddress, s.alarmPort, loadAlarmToken())
+    }
+
     private val tokenPrefs: SharedPreferences by lazy {
         val masterKeyAlias = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC)
         EncryptedSharedPreferences.create(
@@ -108,6 +137,7 @@ class SettingsRepository(context: Context) {
 
     private companion object {
         const val KEY_TOKEN = "bearer_token"
+        const val KEY_ALARM_TOKEN = "alarm_token"
         const val TOKEN_PREFS_FILE = "secure_token_prefs"
     }
 }

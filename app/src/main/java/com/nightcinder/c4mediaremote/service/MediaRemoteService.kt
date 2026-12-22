@@ -20,6 +20,7 @@ import androidx.media.VolumeProviderCompat
 import androidx.media.session.MediaButtonReceiver
 import com.nightcinder.c4mediaremote.MainActivity
 import com.nightcinder.c4mediaremote.R
+import com.nightcinder.c4mediaremote.alarm.AlarmReporter
 import com.nightcinder.c4mediaremote.data.Room
 import com.nightcinder.c4mediaremote.data.SettingsRepository
 import com.nightcinder.c4mediaremote.net.ControllerClient
@@ -40,7 +41,8 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Foreground media service exposing a MediaSession with a remote VolumeProvider.
  * Transport and custom actions call the Media Remote Bridge; status is polled to
- * drive the notification subtitle and the MediaSession metadata.
+ * drive the notification subtitle and the MediaSession metadata. It also owns the
+ * [AlarmReporter], which sends the phone's next alarm to the wake light server.
  */
 class MediaRemoteService : Service() {
 
@@ -48,6 +50,7 @@ class MediaRemoteService : Service() {
     private lateinit var settings: SettingsRepository
     private lateinit var session: MediaSessionCompat
     private lateinit var notificationManager: NotificationManager
+    private lateinit var alarmReporter: AlarmReporter
 
     @Volatile private var muted = false
     @Volatile private var roomLocked = false
@@ -158,6 +161,7 @@ class MediaRemoteService : Service() {
         updateMetadata()
         startVolumeWorker()
         startStatusPolling()
+        alarmReporter = AlarmReporter(this, settings::loadAlarmConfig)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -170,12 +174,28 @@ class MediaRemoteService : Service() {
         }
         // Always promote to foreground, including for media button intents, so the service never crashes.
         promoteToForeground()
+        if (intent?.action == ACTION_ALARM_SETTINGS_CHANGED) {
+            alarmReporter.onSettingsChanged()
+            stopIfUnused(startId)
+        }
         return START_STICKY
+    }
+
+    /** Stops the service when the wake light is off and there is no bridge token. */
+    private fun stopIfUnused(startId: Int) {
+        scope.launch {
+            val unused = runCatching {
+                !settings.settings.first().alarmEnabled && settings.loadToken().isBlank()
+            }.getOrDefault(false)
+            // stopSelf(startId) does nothing if a newer start request has arrived meanwhile.
+            if (unused) stopSelf(startId)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        alarmReporter.close()
         scope.cancel()
         session.isActive = false
         session.release()
@@ -259,10 +279,19 @@ class MediaRemoteService : Service() {
         volumeOps.trySend(op)
     }
 
-    /** Polls the bridge once on start and then every STATUS_POLL_INTERVAL_MS. */
+    /**
+     * Polls the bridge once on start and then every STATUS_POLL_INTERVAL_MS. Without a
+     * bridge address and token there is no poll, only a check for them every
+     * IDLE_POLL_INTERVAL_MS.
+     */
     private fun startStatusPolling() {
         scope.launch {
             while (isActive) {
+                if (!hasBridge()) {
+                    showNoBridge()
+                    delay(IDLE_POLL_INTERVAL_MS)
+                    continue
+                }
                 val alwaysOn = runCatching { settings.settings.first().alwaysShowControls }.getOrDefault(false)
                 val result = guarded { buildClient().status() }
                 result.onSuccess { status ->
@@ -300,6 +329,17 @@ class MediaRemoteService : Service() {
                 delay(if (mediaActive) STATUS_POLL_INTERVAL_MS else IDLE_POLL_INTERVAL_MS)
             }
         }
+    }
+
+    private suspend fun hasBridge(): Boolean = runCatching {
+        settings.settings.first().hasAddress && settings.loadToken().isNotBlank()
+    }.getOrDefault(false)
+
+    /** No bridge to talk to: only the idle notification, and no connection error. */
+    private fun showNoBridge() {
+        connectionError = null
+        idleStreak = 0
+        if (mediaActive) setMediaActive(false)
     }
 
     /**
@@ -559,6 +599,8 @@ class MediaRemoteService : Service() {
         const val ACTION_MUTE_TOGGLE = "mute_toggle"
         const val ACTION_CYCLE_ROOM = "cycle_room"
         const val ACTION_LOCK_ROOM = "lock_room"
+        const val ACTION_ALARM_SETTINGS_CHANGED =
+            "com.nightcinder.c4mediaremote.action.ALARM_SETTINGS_CHANGED"
 
         const val STATUS_POLL_INTERVAL_MS = 3_000L
         /** Poll interval while IDLE. */
@@ -576,6 +618,13 @@ class MediaRemoteService : Service() {
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, MediaRemoteService::class.java))
+        }
+
+        /** Starts the service if needed and makes it read the wake light settings again. */
+        fun alarmSettingsChanged(context: Context) {
+            context.startForegroundService(
+                Intent(context, MediaRemoteService::class.java).setAction(ACTION_ALARM_SETTINGS_CHANGED),
+            )
         }
     }
 }

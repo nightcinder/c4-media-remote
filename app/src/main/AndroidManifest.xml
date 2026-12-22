@@ -50,7 +50,7 @@
             </intent-filter>
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Phone and watch media controls for a home Control4 system" />
+                android:value="Phone and watch media controls for a home Control4 system, and sending the next alarm time to a home wake light server" />
         </service>
 
         <receiver

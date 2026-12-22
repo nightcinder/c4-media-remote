@@ -54,6 +54,9 @@ class MainActivity : ComponentActivity() {
                         when (screen) {
                             Screen.SETTINGS -> SettingsScreen(
                                 repo = repo,
+                                onAlarmSettingsSaved = {
+                                    MediaRemoteService.alarmSettingsChanged(this@MainActivity)
+                                },
                                 onStartSession = {
                                     val needsNotifPermission =
                                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
