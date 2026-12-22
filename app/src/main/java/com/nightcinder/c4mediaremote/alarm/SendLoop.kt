@@ -7,7 +7,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The single worker that decides when to send. Triggers are conflated and one send runs
- * at a time. [reload], [trigger] and [retryNow] may be called from any thread.
+ * at a time. [reload], [trigger], [networkAvailable] and [retryNow] may be called from
+ * any thread.
  */
 class SendLoop(private val backoff: Backoff = Backoff()) {
 
@@ -19,6 +20,10 @@ class SendLoop(private val backoff: Backoff = Backoff()) {
     @Volatile
     private var pending = false
 
+    /** The default network as last reported, or null before the first report. */
+    @Volatile
+    private var network: Any? = null
+
     /** The settings were saved: read them again, then send if the feature is on. */
     fun reload() {
         reloadRequested.set(true)
@@ -29,6 +34,15 @@ class SendLoop(private val backoff: Backoff = Backoff()) {
     fun trigger() {
         changed.set(true)
         wake.trySend(Unit)
+    }
+
+    /**
+     * [id] is now the default network. A trigger, and on a different network than the one a
+     * wrong token answer came from, it also ends that block.
+     */
+    fun networkAvailable(id: Any) {
+        network = id
+        trigger()
     }
 
     /** A good moment to retry (screen on). Does nothing unless a send is still pending. */
@@ -51,6 +65,7 @@ class SendLoop(private val backoff: Backoff = Backoff()) {
     ) {
         var enabled = false
         var blocked = false
+        var blockedOn: Any? = null
         while (true) {
             // The flags below carry the work, so a signal already queued for them is spent.
             wake.tryReceive()
@@ -68,6 +83,18 @@ class SendLoop(private val backoff: Backoff = Backoff()) {
                 pending = enabled
             }
 
+            if (blocked) {
+                val now = network
+                if (blockedOn == null) {
+                    // Sent before the first report, so the first one names that network.
+                    blockedOn = now
+                } else if (now != blockedOn) {
+                    blocked = false
+                    pending = true
+                    backoff.reset()
+                }
+            }
+
             if (changed.getAndSet(false) && enabled) {
                 if (blocked) {
                     onBlockedTrigger()
@@ -81,12 +108,16 @@ class SendLoop(private val backoff: Backoff = Backoff()) {
             if (pending) {
                 // Cleared before sending, so a trigger that arrives during the send is not lost.
                 pending = false
+                val sentOn = network
                 when (attempt { send() } ?: Outcome.RETRY) {
                     Outcome.RETRY -> {
                         pending = true
                         retryInMs = backoff.next()
                     }
-                    Outcome.WRONG_TOKEN -> blocked = true
+                    Outcome.WRONG_TOKEN -> {
+                        blocked = true
+                        blockedOn = sentOn
+                    }
                     Outcome.STORED, Outcome.REJECTED -> backoff.reset()
                 }
             }

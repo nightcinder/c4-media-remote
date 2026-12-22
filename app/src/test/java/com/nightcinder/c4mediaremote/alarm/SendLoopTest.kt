@@ -90,6 +90,40 @@ class SendLoopTest {
     }
 
     @Test
+    fun wrongTokenBlockEndsOnADifferentNetworkOnly() = loopTest { h ->
+        h.loop.networkAvailable("home")
+        h.answer(Outcome.STORED)
+        h.loop.networkAvailable("cafe")
+        h.answer(Outcome.WRONG_TOKEN)
+        h.loop.networkAvailable("cafe")
+        h.loop.trigger()
+        h.expectNoSend()
+        h.loop.networkAvailable("home")
+        h.answer(Outcome.STORED)
+        h.expectNoSend()
+    }
+
+    @Test
+    fun firstNetworkReportAfterAWrongTokenIsNotAChange() = loopTest { h ->
+        h.answer(Outcome.WRONG_TOKEN)
+        h.expectNoSend()
+        h.loop.networkAvailable("home")
+        h.expectNoSend()
+        h.loop.networkAvailable("cafe")
+        h.answer(Outcome.STORED)
+    }
+
+    @Test
+    fun networkChangeDuringARefusedSendSendsAgain() = loopTest { h ->
+        h.loop.networkAvailable("cafe")
+        val first = withTimeout(2_000) { h.sends.receive() }
+        h.loop.networkAvailable("home")
+        first.complete(Outcome.WRONG_TOKEN)
+        h.answer(Outcome.STORED)
+        h.expectNoSend()
+    }
+
+    @Test
     fun rejectedWaitsForTheNextTrigger() = loopTest(retryMs = 20) { h ->
         h.answer(Outcome.REJECTED)
         h.loop.retryNow()

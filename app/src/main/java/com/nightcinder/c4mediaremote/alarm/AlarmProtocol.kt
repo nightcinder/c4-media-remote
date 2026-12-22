@@ -9,7 +9,7 @@ enum class Outcome {
     /** The server stored it. */
     STORED,
 
-    /** Wrong token: send nothing more until the settings are saved again. */
+    /** Wrong token: send nothing more until the settings are saved or the network changes. */
     WRONG_TOKEN,
 
     /** Bad request: no quick retry; the next trigger or heartbeat tries again. */

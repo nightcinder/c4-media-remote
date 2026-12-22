@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
                                     if (needsNotifPermission) {
                                         notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
-                                    MediaRemoteService.start(this@MainActivity)
+                                    MediaRemoteService.startSession(this@MainActivity)
                                 },
                             )
                             Screen.DIAGNOSTICS -> DiagnosticsScreen()

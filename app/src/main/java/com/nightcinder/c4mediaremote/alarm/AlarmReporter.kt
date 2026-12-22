@@ -67,7 +67,7 @@ class AlarmReporter(
     }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) = loop.trigger()
+        override fun onAvailable(network: Network) = loop.networkAvailable(network)
     }
 
     // An AlarmManager alarm, because a coroutine delay stands still while the phone sleeps.
@@ -83,6 +83,9 @@ class AlarmReporter(
         // Keep last: the coroutine starts at once and uses the fields above.
         scope.launch { loop.run(::configure, ::send, ::showNextAlarm) }
     }
+
+    /** True when the wake light is on and set up, as of the last read of the settings. */
+    val isOn: Boolean get() = config.enabled && config.isSetUp
 
     /** Call after the settings are saved. */
     fun onSettingsChanged() = loop.reload()

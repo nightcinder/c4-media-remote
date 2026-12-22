@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -74,6 +75,10 @@ class MediaRemoteService : Service() {
     private var idleStreak = 0
     /** Guards mediaActive together with the notification posted for it, so a late refresh cannot repost the media card. */
     private val notificationLock = Any()
+    /** Keeps the card hidden after Stop while the wake light needs the service. Guarded by notificationLock. */
+    private val stopHold = MediaStopHold(IDLE_POLLS_BEFORE_HIDE)
+    /** Ends the wait between two status polls early. */
+    private val pollNow = Channel<Unit>(Channel.CONFLATED)
 
     private val volumeOps = Channel<VolumeOp>(Channel.UNLIMITED)
 
@@ -165,9 +170,10 @@ class MediaRemoteService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        if (intent?.action == ACTION_STOP) return onStopAction()
+        if (intent?.action == ACTION_START_SESSION) {
+            synchronized(notificationLock) { stopHold.release() }
+            pollNow.trySend(Unit)
         }
         if (intent?.action == Intent.ACTION_MEDIA_BUTTON) {
             MediaButtonReceiver.handleIntent(session, intent)
@@ -179,6 +185,24 @@ class MediaRemoteService : Service() {
             stopIfUnused(startId)
         }
         return START_STICKY
+    }
+
+    /**
+     * Stop on the media card. It ends the service, unless the wake light is on: then only
+     * the card goes away, and the idle notification and the alarm sender stay.
+     */
+    private fun onStopAction(): Int = synchronized(notificationLock) {
+        when (stopHold.stop(wakeLightOn = alarmReporter.isOn)) {
+            MediaStopHold.StopAction.STOP_SERVICE -> {
+                stopSelf()
+                START_NOT_STICKY
+            }
+            MediaStopHold.StopAction.HIDE_CARD -> {
+                idleStreak = 0
+                if (mediaActive) setMediaActive(false)
+                START_STICKY
+            }
+        }
     }
 
     /** Stops the service when the wake light is off and there is no bridge token. */
@@ -315,10 +339,11 @@ class MediaRemoteService : Service() {
                         }
                     }
                     syncRoomFromBridge(status.activeRoom)
-                    onPollResult(
-                        hasNowPlaying = status.npTitle != null || status.npApp != null,
-                        alwaysOn = alwaysOn,
-                    )
+                    val hasNowPlaying = status.npTitle != null || status.npApp != null
+                    synchronized(notificationLock) {
+                        stopHold.onPoll(hasNowPlaying)
+                        onPollResult(hasNowPlaying = hasNowPlaying, alwaysOn = alwaysOn)
+                    }
                     updateMetadata()
                 }.onFailure { e ->
                     connectionError = e.message ?: e.javaClass.simpleName
@@ -326,7 +351,8 @@ class MediaRemoteService : Service() {
                     onPollResult(hasNowPlaying = false, alwaysOn = alwaysOn)
                 }
                 refreshNotification()
-                delay(if (mediaActive) STATUS_POLL_INTERVAL_MS else IDLE_POLL_INTERVAL_MS)
+                val interval = if (mediaActive) STATUS_POLL_INTERVAL_MS else IDLE_POLL_INTERVAL_MS
+                withTimeoutOrNull(interval) { pollNow.receive() }
             }
         }
     }
@@ -346,8 +372,10 @@ class MediaRemoteService : Service() {
      * Applies one poll result to the ACTIVE/IDLE state. Switching to ACTIVE is immediate;
      * switching to IDLE happens only after IDLE_POLLS_BEFORE_HIDE consecutive idle polls.
      */
-    private fun onPollResult(hasNowPlaying: Boolean, alwaysOn: Boolean) {
-        val wantActive = if (alwaysOn || hasNowPlaying) {
+    private fun onPollResult(hasNowPlaying: Boolean, alwaysOn: Boolean) = synchronized(notificationLock) {
+        val wantActive = if (stopHold.isHeld) {
+            false
+        } else if (alwaysOn || hasNowPlaying) {
             idleStreak = 0
             true
         } else {
@@ -596,6 +624,7 @@ class MediaRemoteService : Service() {
         private const val IDLE_NOTIFICATION_ID = 2
 
         const val ACTION_STOP = "com.nightcinder.c4mediaremote.action.STOP"
+        const val ACTION_START_SESSION = "com.nightcinder.c4mediaremote.action.START_SESSION"
         const val ACTION_MUTE_TOGGLE = "mute_toggle"
         const val ACTION_CYCLE_ROOM = "cycle_room"
         const val ACTION_LOCK_ROOM = "lock_room"
@@ -618,6 +647,13 @@ class MediaRemoteService : Service() {
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, MediaRemoteService::class.java))
+        }
+
+        /** Start media session: like [start], and brings back a card hidden by Stop. */
+        fun startSession(context: Context) {
+            context.startForegroundService(
+                Intent(context, MediaRemoteService::class.java).setAction(ACTION_START_SESSION),
+            )
         }
 
         /** Starts the service if needed and makes it read the wake light settings again. */

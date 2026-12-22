@@ -30,6 +30,8 @@ The app can also send the phone's next alarm to a wake light server. See
   overwrite a volume change that is still queued, so the slider does not jump back.
 - Copies the bridge's active room on each poll. A room change from another remote
   shows up in the app.
+- **Stop** on the media card stops the service. With [Wake light](#wake-light) on, it
+  only hides the card.
 - Restarts the service after a reboot or app update, but only when a bridge token is
   set, or Wake light is on with an address and token.
 
@@ -99,14 +101,17 @@ The server's answer decides what happens next:
 | Answer | The app |
 |---|---|
 | 200 | Is done. |
-| 403 | Sends nothing more until you tap **Save** or the service restarts. |
+| 403 | Sends nothing more until you tap **Save**, the phone's default network changes, or the service restarts. |
 | 400 | Waits for the next of the events above. |
 | Anything else, or none | Retries after 30 seconds, doubling up to 15 minutes, and also when the screen turns on. |
 
 Away from home the sends just fail quietly. There is no extra notification.
 
-**Stop** on the media card stops the whole service, Wake light included. It starts
-again when you tap **Save** or **Start media session**, or after a reboot or update.
+While Wake light is on and set up, **Stop** on the media card only hides the card and
+its controls. The service, the small silent notification and Wake light keep running.
+The card returns when you tap **Start media session**, or when something plays after
+the bridge has reported nothing playing for 3 polls in a row. This also applies with
+**Always show controls** on.
 
 Turning the switch off sends nothing, so the server still has the last alarm it got.
 
