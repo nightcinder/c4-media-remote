@@ -17,10 +17,12 @@ class ControllerException(message: String, val httpCode: Int? = null) : IOExcept
  * Real client over plain HTTP to the Media Remote Bridge.
  * Runs every request on Dispatchers.IO with short timeouts. The token is sent only
  * in the Authorization header and is never logged or included in error messages.
+ * [route] is [HomeGate.opener]: when it returns null, nothing is sent.
  */
 class HttpControllerClient(
     baseUrl: String,
     private val token: String,
+    private val route: suspend () -> Opener?,
 ) : ControllerClient {
 
     private val base = baseUrl.trimEnd('/')
@@ -75,7 +77,8 @@ class HttpControllerClient(
     }
 
     private suspend fun request(method: String, path: String): String = withContext(Dispatchers.IO) {
-        val conn = URL(base + path).openConnection() as HttpURLConnection
+        val open = route() ?: throw ControllerException("not on the home network")
+        val conn = open(URL(base + path)) as HttpURLConnection
         try {
             conn.requestMethod = method
             conn.connectTimeout = CONNECT_TIMEOUT_MS

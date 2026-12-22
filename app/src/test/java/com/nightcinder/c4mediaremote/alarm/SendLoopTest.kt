@@ -133,6 +133,18 @@ class SendLoopTest {
     }
 
     @Test
+    fun awayHasNoTimedRetryButScreenOnAndTriggersTryAgain() = loopTest(retryMs = 20) { h ->
+        h.answer(Outcome.AWAY)
+        h.expectNoSend()
+        h.loop.retryNow()
+        h.answer(Outcome.AWAY)
+        h.loop.trigger()
+        h.answer(Outcome.STORED)
+        h.loop.retryNow()
+        h.expectNoSend()
+    }
+
+    @Test
     fun triggersDuringASendBecomeExactlyOneMoreSend() = loopTest { h ->
         val first = withTimeout(2_000) { h.sends.receive() }
         repeat(5) { h.loop.trigger() }
