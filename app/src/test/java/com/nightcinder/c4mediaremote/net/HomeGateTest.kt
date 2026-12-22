@@ -55,6 +55,17 @@ class HomeGateTest {
     }
 
     @Test
+    fun aRouterVendorsDefaultDomainCannotBeSaved() {
+        // Another router of the same family on factory settings would look exactly the same.
+        val vendorDefaults = listOf(
+            "fritz.box", "Speedport.ip", "easy.box", "o2.box", "station", "vodafone.station",
+            "dlinkrouter", "Belkin", "myfiosgateway.com", "mynetworksettings.com",
+            "fios-router.home", "cable.virginm.net", "gateway.2wire.net", "domain.actdsltmp",
+        )
+        assertEquals(emptyList<String>(), vendorDefaults.filter { id(domain = it) != null })
+    }
+
+    @Test
     fun onceHomeIsSavedOnlyAMatchingWifiGivesAnOpener() = runBlocking {
         val home = id()
         val cafe = id(domain = "cafe.example.org")

@@ -41,8 +41,25 @@ class HomeGate<N>(
     fun currentId(): String? = wifiNetworks().firstNotNullOfOrNull(idOf)
 }
 
-/** Domain names that many routers hand out, so they do not tell one network from another. */
-private val COMMON_DOMAINS = setOf("localdomain", "local", "lan", "home", "home.arpa", "internal", "attlocal.net")
+/**
+ * Domain names that many routers hand out, so they do not tell one network from another.
+ * The list cannot be complete: a default or provider domain that is missing here is saved.
+ */
+private val COMMON_DOMAINS = setOf(
+    "localdomain", "local", "lan", "home", "home.arpa", "internal",
+    // Router vendor and provider defaults, in lower case.
+    "attlocal.net", // AT&T
+    "gateway.2wire.net", // 2Wire
+    "fritz.box", // AVM
+    "speedport.ip", // Telekom
+    "easy.box", "station", "vodafone.station", // Vodafone
+    "o2.box", // O2
+    "myfiosgateway.com", "mynetworksettings.com", "fios-router.home", // Verizon
+    "cable.virginm.net", // Virgin Media
+    "dlinkrouter", // D-Link
+    "belkin", // Belkin
+    "domain.actdsltmp", // seen on DSL routers
+)
 
 /**
  * Text that names a network by what its router tells every phone: domain name, IPv4

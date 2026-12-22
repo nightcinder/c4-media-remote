@@ -84,15 +84,34 @@ the same rule.
 **Until you tap it, there is no check, and the app sends on any network.**
 
 The app saves what the router tells the phone: domain name (DHCP), IPv4 subnet,
-gateway and DNS servers. All four must match. This needs no location permission. A
-router that gives no domain name, or a common one such as `lan` or `localdomain`,
-cannot be saved. If you change one of the four on the router, tap the button again.
-**Forget home network** removes the check.
+gateway and DNS servers. All four must match. This needs no location permission. If you
+change one of the four on the router, tap the button again. **Forget home network**
+removes the check.
+
+A router that gives no domain name, or one that many routers share, cannot be saved.
+Then there is no check. To use it, set a domain name of your own on the router, if the
+router allows that. These names are refused:
+
+- General: `localdomain`, `local`, `lan`, `home`, `home.arpa`, `internal`
+- AT&T: `attlocal.net`
+- 2Wire: `gateway.2wire.net`
+- AVM FRITZ!Box: `fritz.box`
+- Telekom Speedport: `speedport.ip`
+- Vodafone: `easy.box`, `station`, `vodafone.station`
+- O2: `o2.box`
+- Verizon: `myfiosgateway.com`, `mynetworksettings.com`, `fios-router.home`
+- Virgin Media: `cable.virginm.net`
+- D-Link: `dlinkrouter`
+- Belkin: `belkin`
+- Other DSL routers: `domain.actdsltmp`
 
 Limits:
 
 - This tells home apart from a network that uses the same private addresses. It does
   not stop someone who copies all four values on purpose.
+- The list of refused names is not complete. If your router or internet provider gives
+  every customer the same domain name and it is not listed, another such router can
+  match your home.
 - It does not stop someone on the home network from reading the traffic.
 - The full fix for both is TLS on the two servers. The app does not do that yet.
 - A VPN does not count as home. With the phone on the home Wi-Fi, the app talks to the
