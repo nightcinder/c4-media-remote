@@ -67,6 +67,14 @@ class SendLoopTest {
     }
 
     @Test
+    fun aChangedCertificateIsRetriedLikeAnyFailure() = loopTest(retryMs = 20) { h ->
+        h.answer(Outcome.CERTIFICATE_CHANGED)
+        h.answer(Outcome.CERTIFICATE_CHANGED)
+        h.answer(Outcome.STORED)
+        h.expectNoSend()
+    }
+
+    @Test
     fun screenOnRetriesOnlyWhileASendIsPending() = loopTest { h ->
         h.answer(Outcome.RETRY)
         h.expectNoSend()

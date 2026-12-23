@@ -110,7 +110,7 @@ class SendLoop(private val backoff: Backoff = Backoff()) {
                 pending = false
                 val sentOn = network
                 when (attempt { send() } ?: Outcome.RETRY) {
-                    Outcome.RETRY -> {
+                    Outcome.RETRY, Outcome.CERTIFICATE_CHANGED -> {
                         pending = true
                         retryInMs = backoff.next()
                     }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -38,11 +39,20 @@ import com.nightcinder.c4mediaremote.alarm.AlarmState
 import com.nightcinder.c4mediaremote.alarm.AlarmStatus
 import com.nightcinder.c4mediaremote.data.AppSettings
 import com.nightcinder.c4mediaremote.data.Room
+import com.nightcinder.c4mediaremote.data.Server
 import com.nightcinder.c4mediaremote.data.SettingsRepository
+import com.nightcinder.c4mediaremote.net.HomeGate
 import com.nightcinder.c4mediaremote.net.HttpControllerClient
+import com.nightcinder.c4mediaremote.net.fetchFingerprint
+import com.nightcinder.c4mediaremote.net.groupedFingerprint
 import com.nightcinder.c4mediaremote.net.homeGate
+import com.nightcinder.c4mediaremote.net.sameFingerprint
+import com.nightcinder.c4mediaremote.net.serverUrl
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Date
 
 @Composable
@@ -72,6 +82,8 @@ fun SettingsScreen(
     val gate = remember { homeGate(context, repo::loadHomeNetwork) }
     val home by repo.homeNetwork.collectAsState(initial = null)
     var homeMessage by remember { mutableStateOf("") }
+    // The stored settings, for the pins: those change with Trust and Remove, not with Save.
+    val stored by repo.settings.collectAsState(initial = null)
 
     LaunchedEffect(Unit) {
         val s = repo.settings.first()
@@ -126,6 +138,19 @@ fun SettingsScreen(
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
+        )
+
+        CertificateSection(
+            repo = repo,
+            server = Server.BRIDGE,
+            gate = gate,
+            enabled = loaded && stored != null,
+            address = address.trim(),
+            port = port.toIntOrNull()?.takeIf { it in 1..65535 },
+            pin = stored?.pin,
+            tlsPort = AppSettings.DEFAULT_TLS_PORT,
+            compareWith = "TLS Fingerprint in the bridge driver's properties in Composer",
+            onChanged = {},
         )
 
         Text("Active room", style = MaterialTheme.typography.titleSmall)
@@ -186,6 +211,19 @@ fun SettingsScreen(
         )
 
         if (loaded) Text(alarmStatusText(context, alarmStatus, savedAlarmEnabled))
+
+        CertificateSection(
+            repo = repo,
+            server = Server.ALARM,
+            gate = gate,
+            enabled = loaded && stored != null,
+            address = alarmAddress.trim(),
+            port = alarmPort.toIntOrNull()?.takeIf { it in 1..65535 },
+            pin = stored?.alarmPin,
+            tlsPort = AppSettings.DEFAULT_ALARM_TLS_PORT,
+            compareWith = "the fingerprint on the wake light server's status page",
+            onChanged = { if (savedAlarmEnabled) onAlarmSettingsSaved() },
+        )
 
         Button(
             enabled = loaded,
@@ -265,10 +303,12 @@ fun SettingsScreen(
                 scope.launch {
                     val parsedPort = port.toIntOrNull()?.takeIf { it in 1..65535 }
                         ?: AppSettings.DEFAULT_PORT
+                    val pin = repo.settings.first().pin
                     val client = HttpControllerClient(
-                        "http://${address.trim()}:$parsedPort",
+                        serverUrl(address.trim(), parsedPort, pin),
                         token.trim(),
                         gate::opener,
+                        pin,
                     )
                     testResult = client.status().fold(
                         onSuccess = { s ->
@@ -298,6 +338,101 @@ fun SettingsScreen(
         Button(onClick = onStartSession) { Text("Start media session") }
 
         if (message.isNotEmpty()) Text(message)
+    }
+}
+
+/**
+ * The pinned certificate of one server: get it, compare it, trust it. A fingerprint that is
+ * not trusted yet is dropped as soon as [address] or [port] changes.
+ */
+@Composable
+private fun CertificateSection(
+    repo: SettingsRepository,
+    server: Server,
+    gate: HomeGate<*>,
+    enabled: Boolean,
+    address: String,
+    port: Int?,
+    pin: String?,
+    tlsPort: Int,
+    compareWith: String,
+    onChanged: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var fetched by remember(address, port) { mutableStateOf<String?>(null) }
+    var fetching by remember(address, port) { mutableStateOf(false) }
+    var message by remember(address, port) { mutableStateOf("") }
+
+    if (enabled) {
+        if (pin == null) {
+            Text("No certificate: plain HTTP, not encrypted.")
+        } else {
+            Text("Trusted certificate, SHA-256:")
+            Text(groupedFingerprint(pin), fontFamily = FontFamily.Monospace)
+        }
+    }
+
+    Button(
+        enabled = enabled && !fetching && address.isNotEmpty() && port != null,
+        onClick = {
+            if (port == null) return@Button
+            fetching = true
+            fetched = null
+            message = ""
+            scope.launch {
+                try {
+                    val open = gate.opener()
+                    if (open == null) {
+                        message = "Not on the home network, nothing sent."
+                    } else {
+                        fetched = withContext(Dispatchers.IO) { fetchFingerprint(open, address, port) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    message = "Failed: ${e.message ?: e.javaClass.simpleName}"
+                }
+                fetching = false
+            }
+        },
+    ) { Text("Get certificate") }
+    Text("Enter the TLS port first (default $tlsPort).", style = MaterialTheme.typography.bodySmall)
+
+    fetched?.let { shown ->
+        Text(
+            when {
+                pin == null -> "The server shows, SHA-256:"
+                sameFingerprint(pin, shown) -> "The server shows the trusted certificate:"
+                else -> "Certificate changed. The server now shows:"
+            },
+        )
+        Text(groupedFingerprint(shown), fontFamily = FontFamily.Monospace)
+        Text("Tap Trust only if it matches $compareWith.")
+        Button(
+            onClick = {
+                if (port == null) return@Button
+                scope.launch {
+                    repo.trust(server, address, port, shown)
+                    fetched = null
+                    message = "Trusted. Address and port saved."
+                    onChanged()
+                }
+            },
+        ) { Text("Trust") }
+    }
+
+    if (message.isNotEmpty()) Text(message)
+
+    if (pin != null) {
+        Button(
+            onClick = {
+                scope.launch {
+                    repo.removePin(server)
+                    message = ""
+                    onChanged()
+                }
+            },
+        ) { Text("Remove certificate") }
     }
 }
 

@@ -4,7 +4,7 @@ C4 Media Remote is an Android app. It puts a Control4 room's media controls on t
 phone's normal media player. The controls show on the lock screen, in the notification
 shade, and on a paired watch.
 
-The app does not talk to Control4 directly. It sends HTTP commands to the **Media Remote
+The app does not talk to Control4 directly. It sends HTTP or HTTPS commands to the **Media Remote
 Bridge**, a custom Control4 driver. The driver runs on the Control4 controller and
 controls the Upstairs or Downstairs room.
 
@@ -48,6 +48,8 @@ notification then shows `(locked)`. The lock is a setting in the app.
 - Android 11 (API 30) or newer.
 - A Control4 controller with the Media Remote Bridge driver.
 - The bridge `Server Port` (default 8765) and `Server Token`.
+- For encryption, a bridge driver with a `TLS Port` property (default 8767). See
+  [Encryption](#encryption).
 
 ## Set up the bridge
 
@@ -68,17 +70,20 @@ are missing.
 4. Tap **Save**.
 5. Tap **Test connection**. The app shows the bridge version and the active room.
 6. On the home Wi-Fi, tap **This Wi-Fi is home**. See [Home network](#home-network).
-7. Tap **Start media session**.
+7. If the server has a TLS port, pin its certificate. See [Encryption](#encryption).
+8. Tap **Start media session**.
 
-The app stores the addresses, ports, room and switches in DataStore. It stores the
-tokens in EncryptedSharedPreferences.
+The app stores the addresses, ports, certificate fingerprints, room and switches in
+DataStore. It stores the tokens in EncryptedSharedPreferences.
 
 ## Home network
 
-Both servers use plain HTTP, so anyone who receives a request can read the token in
-it. Connect the phone to the home Wi-Fi and tap **This Wi-Fi is home** once. From then
-on the app sends the two tokens and the next alarm only on that Wi-Fi. Anywhere else,
-also on mobile data, it sends nothing and does not poll. **Test connection** follows
+Without a pinned certificate (see [Encryption](#encryption)) the app uses plain HTTP,
+so anyone who receives a request can read the token in it. Connect the phone to the
+home Wi-Fi and tap **This Wi-Fi is home** once. From then on the app sends the two
+tokens and the next alarm, and fetches certificates, only on that Wi-Fi. Anywhere
+else, also on mobile data, it sends nothing and does not poll. **Test connection**
+follows
 the same rule.
 
 **Until you tap it, there is no check, and the app sends on any network.**
@@ -113,10 +118,45 @@ Limits:
   every customer the same domain name and it is not listed, another such router can
   match your home.
 - It does not stop someone on the home network from reading the traffic.
-- The full fix for both is TLS on the two servers. The app does not do that yet.
+- Pinned certificates on both servers fix both. See [Encryption](#encryption).
 - A VPN does not count as home. With the phone on the home Wi-Fi, the app talks to the
   servers over that Wi-Fi, not through the VPN. A VPN that blocks this stops the app
   from reaching them.
+
+### Encryption
+
+The app can use HTTPS for each server, with that server's own certificate pinned. The
+server needs a TLS port:
+
+| Server | Plain port (app default) | TLS port |
+|---|---|---|
+| Media Remote Bridge | 8765 | 8767 |
+| Wake light | 8733 | 8734 |
+
+The app never changes a port. To pin a server, on the home Wi-Fi:
+
+1. Enter the server address and the **TLS port** in the port field.
+2. Tap **Get certificate**. The app makes the TLS handshake only. It sends no request
+   and no token, and shows the SHA-256 fingerprint of the server's certificate.
+3. Compare it with the true one. For the bridge that is the `TLS Fingerprint` property
+   in Composer. For the wake light it is on the server's status page. It is the value
+   that `openssl x509 -fingerprint -sha256` shows.
+4. Tap **Trust** if they match. This saves the fingerprint, the address and the port
+   together. It does not save the token: **Save** does that.
+
+Nothing is trusted before you tap **Trust**. With a pin:
+
+- The app uses HTTPS and accepts only that certificate. It ignores the expiry date and
+  the host name, because the pin replaces both.
+- The app never falls back to HTTP and follows no redirect.
+- Any other certificate is refused before the app sends a request. **Test connection**,
+  the media card and the wake light line then say "certificate changed". The same
+  happens if you change the address or port to another server. If the server really
+  has a new certificate, do the four steps again.
+
+To go back to plain HTTP, first enter the plain port and tap **Save**, then tap
+**Remove certificate**. In the other order the app sends the token unencrypted to the
+TLS port until you save.
 
 ## Wake light
 
@@ -126,11 +166,13 @@ server can start a wake-up light before it. The bridge is not needed for this.
 Setup:
 
 1. In the app, under **Wake light**, turn on **Send next alarm**.
-2. Enter the server address, port (default 8733) and token.
+2. Enter the server address, port (default 8733, TLS 8734) and token.
 3. Tap **Save**. The line below the fields shows the next alarm, the app that set it,
    and the result of the last send with its time.
+4. To encrypt it, pin the server's certificate. See [Encryption](#encryption).
 
-What is sent: `POST http://<address>:<port>/alarm` with the headers
+What is sent: `POST http://<address>:<port>/alarm`, or `https://` with a pinned
+certificate, with the headers
 `X-Arrival-Token: <token>` and `Content-Type: application/json`, and this body:
 
 ```
@@ -151,6 +193,7 @@ The server's answer decides what happens next:
 | 200 | Is done. |
 | 403 | Sends nothing more until you tap **Save**, the phone's default network changes, or the service restarts. |
 | 400 | Waits for the next of the events above. |
+| A certificate other than the pinned one | Sends nothing, shows "Certificate changed", and retries like the row below. |
 | Anything else, or none | Retries after 30 seconds, doubling up to 15 minutes, and also when the screen turns on. |
 
 Away from the [home network](#home-network) nothing is sent, and there are no timed
@@ -167,8 +210,8 @@ Turning the switch off sends nothing, so the server still has the last alarm it 
 
 ## How it talks to the bridge
 
-Every call uses the header `Authorization: Bearer <token>`. Traffic is plain HTTP on
-the local network. See [Home network](#home-network).
+Every call uses the header `Authorization: Bearer <token>`. Traffic is HTTPS with a
+pinned certificate, and plain HTTP without one. See [Encryption](#encryption).
 
 | Call | What it does |
 |---|---|
@@ -187,7 +230,8 @@ The app reads these status fields: `version`, `active_room`, `power`, `volume`,
 
 The settings screen has the controller address, port, token, active room, room lock,
 **Always show controls**, the **Wake light** section, **Save**, the **Home network**
-section, **Test connection** and **Start media session**.
+section, **Test connection** and **Start media session**. Each of the two servers has
+**Get certificate**, **Trust** and **Remove certificate**.
 
 The diagnostics screen lists nearby Wi-Fi access points. It shows whether the phone
 has WifiRttManager, and whether each access point is an 802.11mc or 802.11az responder.
@@ -216,7 +260,7 @@ Or install the APK directly:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The app id is `com.nightcinder.c4mediaremote`. The version is 0.2.0.
+The app id is `com.nightcinder.c4mediaremote`. The version is 0.3.0.
 
 For debugging, `MediaRemoteService` has a `USE_STUB_CONTROLLER` switch. When it is
 true, the app sends every bridge call to `StubControllerClient` instead of the network.
@@ -226,13 +270,15 @@ Wake light is not affected. Keep it false for real use.
 
 - Working: HTTP client, now-playing, volume, mute, room cycle and lock, polling and
   auto-hide.
-- JVM unit tests cover the Wake light payload, send and retry logic, and the home
-  network check (`./gradlew testDebugUnitTest`). There are no device tests and no CI workflow.
-- Cleartext HTTP is allowed for all hosts in `network_security_config.xml`. The
-  controller address is a user-entered local IP, and the network security config
-  cannot match IP ranges. Narrow this or move the bridge to HTTPS before a release.
-- Wake light also uses plain HTTP, so its token can be read on the home network, and
-  on other networks until the [home network](#home-network) is saved.
+- JVM unit tests cover the Wake light payload, send and retry logic, the home network
+  check, and certificate pinning against local TLS servers
+  (`./gradlew testDebugUnitTest`; the pinning tests also need `openssl`). There are no
+  device tests and no CI workflow.
+- Cleartext HTTP is still allowed for all hosts in `network_security_config.xml`,
+  because a server without a pin uses it. The controller address is a user-entered
+  local IP, and the network security config cannot match IP ranges.
+- Without a pin, a token can be read on the home network, and on other networks until
+  the [home network](#home-network) is saved.
 - A Wear OS app is not built yet. Watch controls work through the phone's media
   session.
 - Automatic room following by location is not built.

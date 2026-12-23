@@ -1,6 +1,8 @@
 package com.nightcinder.c4mediaremote.alarm
 
 import com.nightcinder.c4mediaremote.net.Opener
+import com.nightcinder.c4mediaremote.net.PinnedTls
+import com.nightcinder.c4mediaremote.net.serverUrl
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -18,6 +20,9 @@ enum class Outcome {
 
     /** Anything else: retry with backoff. */
     RETRY,
+
+    /** Not the pinned certificate, so nothing was sent: retry with backoff. */
+    CERTIFICATE_CHANGED,
 
     /** Not on the home network, so nothing was sent: no timed retry. */
     AWAY,
@@ -56,22 +61,35 @@ fun alarmPayload(nextAlarmMs: Long?, packageName: String?, sentAtMs: Long): Stri
 /** The result of one attempt, and the HTTP status behind it, if there was one. */
 data class Attempt(val outcome: Outcome, val httpCode: Int?)
 
-/** Posts [body] when [open] is not null, that is, when the phone may send now. */
-fun sendAlarm(open: Opener?, address: String, port: Int, token: String, body: String): Attempt {
+/**
+ * Posts [body] when [open] is not null, that is, when the phone may send now. With a [pin] it
+ * uses HTTPS and sends only to the server with that certificate.
+ */
+fun sendAlarm(
+    open: Opener?,
+    address: String,
+    port: Int,
+    token: String,
+    body: String,
+    pin: String? = null,
+): Attempt {
     if (open == null) return Attempt(Outcome.AWAY, null)
-    val code = postAlarm(address, port, token, body, open)
-    return Attempt(outcomeFor(code), code)
+    val tls = pin?.let(::PinnedTls)
+    val code = postAlarm(serverUrl(address, port, pin), token, body, open, tls)
+    val outcome = if (tls?.certificateChanged == true) Outcome.CERTIFICATE_CHANGED else outcomeFor(code)
+    return Attempt(outcome, code)
 }
 
 /**
  * Blocking POST of [body]. Returns the HTTP status, or null when no response arrived.
  * Redirects are not followed, so a captive portal cannot pass for success or receive the token.
  */
-private fun postAlarm(address: String, port: Int, token: String, body: String, open: Opener): Int? {
+private fun postAlarm(server: String, token: String, body: String, open: Opener, tls: PinnedTls?): Int? {
     var conn: HttpURLConnection? = null
     return try {
         val bytes = body.toByteArray(Charsets.UTF_8)
-        conn = open(URL("http://$address:$port/alarm")) as HttpURLConnection
+        conn = open(URL("$server/alarm")) as HttpURLConnection
+        tls?.secure(conn)
         conn.requestMethod = "POST"
         conn.connectTimeout = TIMEOUT_MS
         conn.readTimeout = TIMEOUT_MS

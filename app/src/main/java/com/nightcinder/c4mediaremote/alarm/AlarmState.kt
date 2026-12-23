@@ -13,6 +13,7 @@ data class SendResult(val outcome: Outcome, val httpCode: Int?, val atMs: Long) 
             Outcome.WRONG_TOKEN -> "Wrong token"
             Outcome.REJECTED -> "Rejected by server ($httpCode)"
             Outcome.AWAY -> "Not on the home network, nothing sent"
+            Outcome.CERTIFICATE_CHANGED -> "Certificate changed, nothing sent, retrying"
             Outcome.RETRY ->
                 if (httpCode == null) "Waiting for home network" else "Server error $httpCode, retrying"
         }

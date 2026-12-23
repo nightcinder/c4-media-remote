@@ -14,15 +14,17 @@ import java.net.URLEncoder
 class ControllerException(message: String, val httpCode: Int? = null) : IOException(message)
 
 /**
- * Real client over plain HTTP to the Media Remote Bridge.
+ * Real client to the Media Remote Bridge, over plain HTTP, or over HTTPS with a [pin].
  * Runs every request on Dispatchers.IO with short timeouts. The token is sent only
  * in the Authorization header and is never logged or included in error messages.
  * [route] is [HomeGate.opener]: when it returns null, nothing is sent.
+ * With a [pin], [baseUrl] must be https (see [serverUrl]) and only that certificate passes.
  */
 class HttpControllerClient(
     baseUrl: String,
     private val token: String,
     private val route: suspend () -> Opener?,
+    private val pin: String? = null,
 ) : ControllerClient {
 
     private val base = baseUrl.trimEnd('/')
@@ -79,7 +81,9 @@ class HttpControllerClient(
     private suspend fun request(method: String, path: String): String = withContext(Dispatchers.IO) {
         val open = route() ?: throw ControllerException("not on the home network")
         val conn = open(URL(base + path)) as HttpURLConnection
+        val tls = pin?.let(::PinnedTls)
         try {
+            tls?.secure(conn)
             conn.requestMethod = method
             conn.connectTimeout = CONNECT_TIMEOUT_MS
             conn.readTimeout = READ_TIMEOUT_MS
@@ -103,6 +107,9 @@ class HttpControllerClient(
                 )
             }
             text
+        } catch (e: IOException) {
+            if (tls?.certificateChanged == true) throw ControllerException("certificate changed")
+            throw e
         } finally {
             conn.disconnect()
         }
