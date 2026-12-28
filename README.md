@@ -260,7 +260,7 @@ Or install the APK directly:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The app id is `com.nightcinder.c4mediaremote`. The version is 0.3.0.
+The app id is `com.nightcinder.c4mediaremote`. The version is 0.3.1.
 
 For debugging, `MediaRemoteService` has a `USE_STUB_CONTROLLER` switch. When it is
 true, the app sends every bridge call to `StubControllerClient` instead of the network.

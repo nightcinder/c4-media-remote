@@ -29,6 +29,19 @@ class AlarmProtocolTest {
     }
 
     @Test
+    fun payloadKeepsUnknownPackageNullWhenAnAlarmIsSet() {
+        val json = JSONObject(alarmPayload(1_800_000_000_000L, null, 5L))
+        assertEquals(1_800_000_000_000L, json.getLong("next_alarm_ms"))
+        assertTrue(json.has("package") && json.isNull("package"))
+    }
+
+    @Test
+    fun payloadReportsAnotherAppsPackageAsItIs() {
+        val json = JSONObject(alarmPayload(1_800_000_000_000L, "com.example.alarmclock", 5L))
+        assertEquals("com.example.alarmclock", json.getString("package"))
+    }
+
+    @Test
     fun httpCodeDecidesTheOutcome() {
         assertEquals(Outcome.STORED, outcomeFor(200))
         assertEquals(Outcome.WRONG_TOKEN, outcomeFor(403))

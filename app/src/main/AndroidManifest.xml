@@ -21,6 +21,15 @@
         android:name="android.permission.ACCESS_COARSE_LOCATION"
         android:maxSdkVersion="32" />
 
+    <!-- Android 11 and newer hide other apps' packages unless declared here.
+         This lets AlarmManager's nextAlarmClock showIntent report the package of
+         any app that sets an alarm, so the wake light server can check who owns it. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SHOW_ALARMS" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@android:drawable/sym_def_app_icon"
