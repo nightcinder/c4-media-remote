@@ -274,7 +274,8 @@ Wake light is not affected. Keep it false for real use.
 - JVM unit tests cover the Wake light payload, send and retry logic, the home network
   check, and certificate pinning against local TLS servers
   (`./gradlew testDebugUnitTest`; the pinning tests also need `openssl`). There are no
-  device tests and no CI workflow.
+  device tests. CI (`.github/workflows/ci.yml`) runs the unit tests on every pull
+  request and push to main.
 - Cleartext HTTP is still allowed for all hosts in `network_security_config.xml`,
   because a server without a pin uses it. The controller address is a user-entered
   local IP, and the network security config cannot match IP ranges.
