@@ -490,9 +490,13 @@ class MediaRemoteService : Service() {
     }
 
     /**
-     * Android SystemUI hides a paused media card after 10 minutes. Keep reporting
-     * STATE_PAUSED truthfully while paused; reporting a playing state to defeat that
-     * timeout would show the wrong control on the phone and watch.
+     * Android SystemUI times out a paused media control after 10 minutes
+     * (PAUSED_MEDIA_TIMEOUT): MediaDataProcessor.setInactive marks it inactive, hiding it
+     * from the lock screen and collapsed quick settings. A resumption card from a
+     * MediaBrowserService recent item lasts 2 days (RESUME_MEDIA_TIMEOUT) but is play-only
+     * and only appears when the active notification is removed or its session is destroyed.
+     * Keep reporting STATE_PAUSED truthfully while paused; reporting a playing state to
+     * defeat the timeout would show the wrong control on the phone and watch.
      */
     private fun buildPlaybackState(): PlaybackStateCompat =
         PlaybackStateCompat.Builder()
