@@ -345,7 +345,7 @@ class MediaRemoteService : Service() {
                         }
                     }
                     syncRoomFromBridge(status.activeRoom)
-                    val hasNowPlaying = status.npTitle != null || status.npApp != null
+                    val hasNowPlaying = status.hasNowPlaying
                     synchronized(notificationLock) {
                         stopHold.onPoll(hasNowPlaying)
                         onPollResult(hasNowPlaying = hasNowPlaying, alwaysOn = alwaysOn)
@@ -489,6 +489,11 @@ class MediaRemoteService : Service() {
         if (mediaActive) notificationManager.notify(MEDIA_NOTIFICATION_ID, buildNotification())
     }
 
+    /**
+     * Android SystemUI hides a paused media card after 10 minutes. Keep reporting
+     * STATE_PAUSED truthfully while paused; reporting a playing state to defeat that
+     * timeout would show the wrong control on the phone and watch.
+     */
     private fun buildPlaybackState(): PlaybackStateCompat =
         PlaybackStateCompat.Builder()
             .setActions(

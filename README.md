@@ -27,6 +27,11 @@ The app can also send the phone's next alarm to a wake light server. See
   state) into the media card.
 - Hides the media card after 3 idle polls when nothing plays. A small silent
   notification stays (you can turn off its "Media remote idle" category). Turn on **Always show controls** to keep the card visible.
+- The phone hides a paused media card after 10 minutes, and the watch card drops
+  at about the same time. On the phone this is a system timeout, not an app rule.
+  While the source stays paused, the app keeps the session paused and keeps polling
+  every 3 seconds. Playback starting again brings the card back. **Always show
+  controls** does not override this timeout.
 - Queues volume changes and sends at most one every 200 ms. A status poll does not
   overwrite a volume change that is still queued, so the slider does not jump back.
 - Copies the bridge's active room on each poll. A room change from another remote
