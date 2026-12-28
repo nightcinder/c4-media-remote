@@ -167,8 +167,8 @@ Setup:
 
 1. In the app, under **Wake light**, turn on **Send next alarm**.
 2. Enter the server address, port (default 8733, TLS 8734) and token.
-3. Tap **Save**. The line below the fields shows the next alarm, the app that set it,
-   and the result of the last send with its time.
+3. Tap **Save**. The line below the fields shows the next alarm, the app that set it
+   (or `unknown app`), and the result of the last send with its time.
 4. To encrypt it, pin the server's certificate. See [Encryption](#encryption).
 
 What is sent: `POST http://<address>:<port>/alarm`, or `https://` with a pinned
@@ -181,7 +181,8 @@ certificate, with the headers
 
 `next_alarm_ms` and `package` are both null when no alarm is set. Android reports only
 one next alarm, from any app. The app sends it as it is, and the server decides which
-alarms count.
+alarms count. The manifest query makes visible only apps that handle `SHOW_ALARMS`;
+if another app sets the alarm, its owner stays unknown and `package` is null.
 
 It sends when the service starts, when the next alarm, the time or the time zone
 changes, when the default network changes, when a Wi-Fi network connects, when you tap
@@ -260,7 +261,7 @@ Or install the APK directly:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The app id is `com.nightcinder.c4mediaremote`. The version is 0.3.0.
+The app id is `com.nightcinder.c4mediaremote`. The version is 0.3.1.
 
 For debugging, `MediaRemoteService` has a `USE_STUB_CONTROLLER` switch. When it is
 true, the app sends every bridge call to `StubControllerClient` instead of the network.

@@ -21,6 +21,17 @@
         android:name="android.permission.ACCESS_COARSE_LOCATION"
         android:maxSdkVersion="32" />
 
+    <!-- Android 11 and newer hide other apps' packages unless declared here.
+         This query makes visible only apps that handle SHOW_ALARMS, so
+         AlarmManager's nextAlarmClock showIntent can report the package of
+         those apps. The owner of any other alarm stays unknown and is sent
+         as null. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SHOW_ALARMS" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@android:drawable/sym_def_app_icon"
