@@ -2,7 +2,7 @@ package com.nightcinder.c4mediaremote.alarm
 
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** The phone's next alarm clock as last read. Both fields are null when none is set. */
+/** The phone's next alarm clock as last read. Both fields are null when none is set; packageName is also null when its owner is unknown. */
 data class NextAlarm(val triggerMs: Long?, val packageName: String?)
 
 /** Result of the last send attempt. */

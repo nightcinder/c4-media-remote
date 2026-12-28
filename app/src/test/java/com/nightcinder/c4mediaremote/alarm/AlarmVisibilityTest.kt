@@ -23,7 +23,7 @@ class AlarmVisibilityTest {
             .takeIf { it.isNotEmpty() }
 
     @Test
-    fun manifestQueriesAlarmAppsSoTheShowIntentOwnerPackageIsVisible() {
+    fun manifestQueriesShowAlarmsSoHandlingAppsAreVisible() {
         val actions = manifest.getElementsByTagName("queries")
             .let { queries ->
                 (0 until queries.length)
@@ -40,8 +40,9 @@ class AlarmVisibilityTest {
                     }
             }
         assertTrue(
-            "SHOW_ALARMS query is required for PendingIntent.getCreatorPackage() " +
-                "to report the next alarm's owner on Android 11+; found $actions",
+            "the SHOW_ALARMS query makes visible only apps that handle SHOW_ALARMS, " +
+                "so PendingIntent.getCreatorPackage() reports the next alarm's owner " +
+                "only for those apps on Android 11+; found $actions",
             actions.contains("android.intent.action.SHOW_ALARMS"),
         )
     }
@@ -58,7 +59,8 @@ class AlarmVisibilityTest {
                 names.add(androidName(children.item(j) as Element))
             }
             assertFalse(
-                "the app reports whichever app owns the alarm; the server owns the allow-list",
+                "queries must not name Google Clock; the app reports the package Android " +
+                    "returns for apps that handle SHOW_ALARMS, and the server owns the allow-list",
                 query.textContent.contains("com.google.android.deskclock") ||
                     names.contains("com.google.android.deskclock"),
             )

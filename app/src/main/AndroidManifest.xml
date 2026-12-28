@@ -22,8 +22,10 @@
         android:maxSdkVersion="32" />
 
     <!-- Android 11 and newer hide other apps' packages unless declared here.
-         This lets AlarmManager's nextAlarmClock showIntent report the package of
-         any app that sets an alarm, so the wake light server can check who owns it. -->
+         This query makes visible only apps that handle SHOW_ALARMS, so
+         AlarmManager's nextAlarmClock showIntent can report the package of
+         those apps. The owner of any other alarm stays unknown and is sent
+         as null. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.SHOW_ALARMS" />

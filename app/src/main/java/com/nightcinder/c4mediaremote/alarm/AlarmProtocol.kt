@@ -50,7 +50,7 @@ class Backoff(
     }
 }
 
-/** Body of POST /alarm. Both alarm fields are JSON null when no alarm is set. */
+/** Body of POST /alarm. Both alarm fields are JSON null when no alarm is set; package is also null when its owner is unknown. */
 fun alarmPayload(nextAlarmMs: Long?, packageName: String?, sentAtMs: Long): String =
     JSONObject()
         .put("next_alarm_ms", nextAlarmMs ?: JSONObject.NULL)
