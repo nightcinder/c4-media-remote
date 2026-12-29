@@ -27,6 +27,16 @@ The app can also send the phone's next alarm to a wake light server. See
   state) into the media card.
 - Hides the media card after 3 idle polls when nothing plays. A small silent
   notification stays (you can turn off its "Media remote idle" category). Turn on **Always show controls** to keep the card visible.
+- The phone marks a paused media control inactive after 10 minutes (Android SystemUI
+  `PAUSED_MEDIA_TIMEOUT`), which hides it from the lock screen and collapsed quick
+  settings. With Media resumption on, the expanded quick settings carousel can still
+  list the inactive card. The watch card drops at about the same time (observed; the
+  watch media UI is not public). This app has no Media resumption card: Android can
+  show a play-only resume card for up to 2 days, but only when the active notification
+  is removed or its session is destroyed, not while paused controls are shown. While the
+  source stays paused, the app keeps the session paused and keeps polling every 3
+  seconds. Playback starting again brings the active card back. **Always show
+  controls** does not override this timeout.
 - Queues volume changes and sends at most one every 200 ms. A status poll does not
   overwrite a volume change that is still queued, so the slider does not jump back.
 - Copies the bridge's active room on each poll. A room change from another remote

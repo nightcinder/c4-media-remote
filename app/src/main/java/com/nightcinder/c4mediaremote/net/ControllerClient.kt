@@ -23,7 +23,11 @@ data class ControllerStatus(
     val npApp: String? = null,
     /** Real play state from the bridge; null when the bridge does not report it. */
     val npPlaying: Boolean? = null,
-)
+) {
+    /** True while the bridge reports now-playing data, whether playing or paused. */
+    val hasNowPlaying: Boolean
+        get() = npTitle != null || npApp != null
+}
 
 /**
  * Client for the Control4 "Media Remote Bridge" driver on the EA-1.

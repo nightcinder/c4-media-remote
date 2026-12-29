@@ -345,7 +345,7 @@ class MediaRemoteService : Service() {
                         }
                     }
                     syncRoomFromBridge(status.activeRoom)
-                    val hasNowPlaying = status.npTitle != null || status.npApp != null
+                    val hasNowPlaying = status.hasNowPlaying
                     synchronized(notificationLock) {
                         stopHold.onPoll(hasNowPlaying)
                         onPollResult(hasNowPlaying = hasNowPlaying, alwaysOn = alwaysOn)
@@ -489,6 +489,15 @@ class MediaRemoteService : Service() {
         if (mediaActive) notificationManager.notify(MEDIA_NOTIFICATION_ID, buildNotification())
     }
 
+    /**
+     * Android SystemUI times out a paused media control after 10 minutes
+     * (PAUSED_MEDIA_TIMEOUT): MediaDataProcessor.setInactive marks it inactive, hiding it
+     * from the lock screen and collapsed quick settings. A resumption card from a
+     * MediaBrowserService recent item lasts 2 days (RESUME_MEDIA_TIMEOUT) but is play-only
+     * and only appears when the active notification is removed or its session is destroyed.
+     * Keep reporting STATE_PAUSED truthfully while paused; reporting a playing state to
+     * defeat the timeout would show the wrong control on the phone and watch.
+     */
     private fun buildPlaybackState(): PlaybackStateCompat =
         PlaybackStateCompat.Builder()
             .setActions(
