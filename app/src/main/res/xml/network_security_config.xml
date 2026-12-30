@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <!--
-        TODO: The controller address is user-configured (a LAN IP), and network security
-        config cannot match IP ranges, so cleartext HTTP is permitted for all hosts for now.
-        Narrow this to specific hostnames, or move the bridge to HTTPS, before release.
+        Cleartext HTTP stays allowed for all hosts until both servers can be required to
+        use HTTPS. The controller and wake light addresses are entered by the user, usually
+        as LAN IPs, and this file cannot match an IP range. The Media Remote Bridge driver
+        (0.4.4) serves plain HTTP only: it has no TLS port to pin. Blocking cleartext here
+        now would break every configured LAN bridge.
+
+        Once the bridge and wake light have TLS ports and the app requires a pinned
+        certificate for each, change this to cleartextTrafficPermitted="false".
     -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>

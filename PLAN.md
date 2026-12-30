@@ -12,5 +12,5 @@
 ## Open
 - Wear OS app and its verification (Pixel Watch media controls via the phone session work today).
 - Automatic active-room following by location (BLE beacons or Wi-Fi RTT; diagnostics screen is groundwork).
-- Narrow cleartext HTTP in network_security_config.xml, or move the bridge to HTTPS.
+- Require HTTPS with pinned certificates for the bridge and wake light, then turn off cleartext HTTP in network_security_config.xml. The XML alone cannot allow a user-entered LAN IP without allowing all hosts, and the bridge driver (0.4.4) has no TLS port yet, so removing cleartext now would break configured LAN bridges.
 - More real-device testing of the MediaSession, VolumeProvider and RTT flags.
