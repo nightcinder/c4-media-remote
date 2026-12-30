@@ -288,7 +288,11 @@ Wake light is not affected. Keep it false for real use.
   request and push to main.
 - Cleartext HTTP is still allowed for all hosts in `network_security_config.xml`,
   because a server without a pin uses it. The controller address is a user-entered
-  local IP, and the network security config cannot match IP ranges.
+  local IP, and the network security config cannot match IP ranges. The bridge driver
+  in `Control4-Drivers` (0.4.4) has only plain HTTP on `Server Port`, with no TLS port
+  yet, so requiring HTTPS would break configured LAN bridges. Once the bridge and wake
+  light have TLS ports, the app can require a pinned certificate for both and turn
+  cleartext off.
 - Without a pin, a token can be read on the home network, and on other networks until
   the [home network](#home-network) is saved.
 - A Wear OS app is not built yet. Watch controls work through the phone's media
