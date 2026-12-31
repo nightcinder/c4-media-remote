@@ -34,12 +34,10 @@ import com.nightcinder.c4mediaremote.net.serverUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -53,15 +51,14 @@ class MediaRemoteService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var settings: SettingsRepository
+    private lateinit var roomLock: RoomLock
     private lateinit var session: MediaSessionCompat
     private lateinit var notificationManager: NotificationManager
     private lateinit var alarmReporter: AlarmReporter
     private lateinit var gate: HomeGate<Network>
+    private lateinit var actions: CustomActionCoordinator
 
-    @Volatile private var muted = false
-    @Volatile private var roomLocked = false
     @Volatile private var volumeLevel = 50
-    @Volatile private var activeRoomName = ""
     @Volatile private var sourceName: String? = null
     /** Now-playing data from the bridge; npTitle null means no fresh data, so the room-based fallback is used. */
     @Volatile private var npTitle: String? = null
@@ -71,15 +68,17 @@ class MediaRemoteService : Service() {
     @Volatile private var bridgeReportsVolume = false
     /** Volume ops queued or being sent; while non-zero, polled volume does not overwrite the local value. */
     private val pendingVolumeOps = AtomicInteger(0)
-    @Volatile private var connectionError: String? = null
     /** Last known play state; drives the MediaSession PlaybackState so the UI offers the right button. */
     @Volatile private var playing = true
-    /** true = ACTIVE (media card shown); false = IDLE (minimal notification, session hidden). Starts IDLE. */
-    @Volatile private var mediaActive = false
-    /** Consecutive status polls without now-playing data (debounce for the switch to IDLE). */
-    private var idleStreak = 0
-    /** Guards mediaActive together with the notification posted for it, so a late refresh cannot repost the media card. */
+    /** ACTIVE/IDLE state, idle streak and connection error. Guarded by [notificationLock]. */
+    private val card = MediaCardState(
+        idlePollsBeforeHide = IDLE_POLLS_BEFORE_HIDE,
+        failureHideAfterMs = FAILURE_HIDE_AFTER_MS,
+    )
+    /** Guards the card together with the notification posted for it, so a late refresh cannot repost the media card. */
     private val notificationLock = Any()
+    /** Runs background calls and drops late results once the service is destroyed. */
+    private val work = ServiceWork(scope, notificationLock)
     /** Keeps the card hidden after Stop while the wake light needs the service. Guarded by notificationLock. */
     private val stopHold = MediaStopHold(IDLE_POLLS_BEFORE_HIDE)
     /** Ends the wait between two status polls early. */
@@ -112,41 +111,9 @@ class MediaRemoteService : Service() {
 
         override fun onCustomAction(action: String?, extras: Bundle?) {
             when (action) {
-                ACTION_MUTE_TOGGLE -> scope.launch {
-                    val toMute = !muted
-                    // Optimistic: flip and republish immediately so the icon reflects the new state.
-                    muted = toMute
-                    updatePlaybackState()
-                    val result = guarded {
-                        val c = buildClient()
-                        if (toMute) c.mute() else c.unmute()
-                    }
-                    result.onFailure {
-                        muted = !toMute
-                        updatePlaybackState()
-                    }
-                    report(if (toMute) "mute" else "unmute", result)
-                }
-                ACTION_CYCLE_ROOM -> scope.launch {
-                    val current = settings.settings.first()
-                    if (current.roomLocked) {
-                        Log.i(TAG, "cycle_room ignored: room is locked")
-                        return@launch
-                    }
-                    val next: Room = current.activeRoom.next()
-                    val result = guarded { buildClient().setActiveRoom(next) }
-                    result.onSuccess {
-                        settings.setActiveRoom(next)
-                        activeRoomName = next.label
-                        updateMetadata()
-                    }
-                    report("set_active_room", result)
-                }
-                ACTION_LOCK_ROOM -> scope.launch {
-                    settings.toggleRoomLock()
-                    roomLocked = settings.settings.first().roomLocked
-                    updatePlaybackState()
-                }
+                ACTION_MUTE_TOGGLE -> actions.submit(CustomAction.MUTE_TOGGLE)
+                ACTION_CYCLE_ROOM -> actions.submit(CustomAction.CYCLE_ROOM)
+                ACTION_LOCK_ROOM -> toggleRoomLock()
                 else -> Log.w(TAG, "Unknown custom action: $action")
             }
         }
@@ -155,6 +122,18 @@ class MediaRemoteService : Service() {
     override fun onCreate() {
         super.onCreate()
         settings = SettingsRepository(this)
+        roomLock = RoomLock(settings)
+        actions = CustomActionCoordinator(
+            scope = scope,
+            client = ::buildClient,
+            store = object : CustomActionStore {
+                override suspend fun load() = settings.settings.first()
+                override suspend fun setActiveRoom(room: Room) = settings.setActiveRoom(room)
+            },
+            onStateChanged = ::onActionStateChanged,
+            onResult = ::report,
+            log = { Log.i(TAG, it) },
+        )
         notificationManager = getSystemService(NotificationManager::class.java)
         createChannels()
         session = MediaSessionCompat(this, "C4MediaRemote").apply {
@@ -169,6 +148,7 @@ class MediaRemoteService : Service() {
             isActive = false
         }
         updateMetadata()
+        work.launch { roomLock.observe { updatePlaybackState() } }
         gate = homeGate(this, settings::loadHomeNetwork)
         startVolumeWorker()
         startStatusPolling()
@@ -178,7 +158,7 @@ class MediaRemoteService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) return onStopAction()
         if (intent?.action == ACTION_START_SESSION) {
-            synchronized(notificationLock) { stopHold.release() }
+            synchronized(notificationLock) { if (!work.isDestroyed()) stopHold.release() }
             pollNow.trySend(Unit)
         }
         if (intent?.action == Intent.ACTION_MEDIA_BUTTON) {
@@ -198,14 +178,14 @@ class MediaRemoteService : Service() {
      * the card goes away, and the idle notification and the alarm sender stay.
      */
     private fun onStopAction(): Int = synchronized(notificationLock) {
+        if (work.isDestroyed()) return@synchronized START_NOT_STICKY
         when (stopHold.stop(wakeLightOn = alarmReporter.isOn)) {
             MediaStopHold.StopAction.STOP_SERVICE -> {
                 stopSelf()
                 START_NOT_STICKY
             }
             MediaStopHold.StopAction.HIDE_CARD -> {
-                idleStreak = 0
-                if (mediaActive) setMediaActive(false)
+                if (card.onStopHeld()) setMediaActive(false)
                 START_STICKY
             }
         }
@@ -213,12 +193,12 @@ class MediaRemoteService : Service() {
 
     /** Stops the service when the wake light is off and there is no bridge token. */
     private fun stopIfUnused(startId: Int) {
-        scope.launch {
-            val unused = runCatching {
+        work.launch {
+            val unused = work.catching {
                 !settings.settings.first().alarmEnabled && settings.loadToken().isBlank()
             }.getOrDefault(false)
             // stopSelf(startId) does nothing if a newer start request has arrived meanwhile.
-            if (unused) stopSelf(startId)
+            if (unused && !work.isDestroyed()) stopSelf(startId)
         }
     }
 
@@ -226,17 +206,20 @@ class MediaRemoteService : Service() {
 
     override fun onDestroy() {
         alarmReporter.close()
-        scope.cancel()
-        session.isActive = false
-        session.release()
+        work.destroy()
+        synchronized(notificationLock) {
+            session.isActive = false
+            session.release()
+        }
         super.onDestroy()
     }
 
     /** Runs one transport or room command in the background and reports the outcome. */
     private fun dispatch(name: String, block: suspend (ControllerClient) -> Result<Unit>) {
-        scope.launch {
-            report(name, guarded { block(buildClient()) })
-        }
+        work.launchCall(
+            call = { block(buildClient()) },
+            onResult = { result -> report(name, result) },
+        )
     }
 
     /** Like [dispatch], but on success updates the play state and republishes the PlaybackState. */
@@ -245,17 +228,41 @@ class MediaRemoteService : Service() {
         block: suspend (ControllerClient) -> Result<Unit>,
         onSuccess: () -> Unit,
     ) {
-        scope.launch {
-            val result = guarded { block(buildClient()) }
-            result.onSuccess {
-                onSuccess()
-                updatePlaybackState()
-            }
-            report(name, result)
+        work.launchCall(
+            call = { block(buildClient()) },
+            onResult = { result ->
+                result.onSuccess {
+                    onSuccess()
+                    updatePlaybackState()
+                }
+                report(name, result)
+            },
+        )
+    }
+
+    private fun onActionStateChanged(state: ActionState) {
+        if (work.isDestroyed()) return
+        when (state) {
+            ActionState.MUTE -> updatePlaybackState()
+            ActionState.ROOM -> updateMetadata()
         }
     }
 
-    private fun updatePlaybackState() {
+    /**
+     * Lock room is a local, atomic DataStore edit, so it runs outside the coordinator's
+     * FIFO worker and never waits behind a network mute or room command. [RoomLock.observe]
+     * republishes the card with the new saved state.
+     */
+    private fun toggleRoomLock() {
+        work.launch {
+            work.catching { roomLock.toggle() }.onFailure { e ->
+                Log.w(TAG, "lock_room failed: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun updatePlaybackState() = synchronized(notificationLock) {
+        if (work.isDestroyed()) return
         session.setPlaybackState(buildPlaybackState())
         refreshNotification()
     }
@@ -267,7 +274,7 @@ class MediaRemoteService : Service() {
      * are always sent, so the final value is never lost.
      */
     private fun startVolumeWorker() {
-        scope.launch {
+        work.launch {
             while (isActive) {
                 val batch = mutableListOf(volumeOps.receive())
                 while (true) {
@@ -278,12 +285,21 @@ class MediaRemoteService : Service() {
                 val toSend = if (lastSet >= 0) batch.subList(lastSet, batch.size) else batch
                 try {
                     for (op in toSend) {
-                        val (name, result) = when (op) {
-                            VolumeOp.Up -> "volume_up" to guarded { buildClient().volumeUp() }
-                            VolumeOp.Down -> "volume_down" to guarded { buildClient().volumeDown() }
-                            is VolumeOp.Set -> "volume_set" to guarded { buildClient().volumeSet(op.level) }
+                        val name = when (op) {
+                            VolumeOp.Up -> "volume_up"
+                            VolumeOp.Down -> "volume_down"
+                            is VolumeOp.Set -> "volume_set"
                         }
-                        report(name, result)
+                        work.runCall(
+                            call = {
+                                when (op) {
+                                    VolumeOp.Up -> buildClient().volumeUp()
+                                    VolumeOp.Down -> buildClient().volumeDown()
+                                    is VolumeOp.Set -> buildClient().volumeSet(op.level)
+                                }
+                            },
+                            onResult = { result -> report(name, result) },
+                        )
                         delay(MIN_VOLUME_INTERVAL_MS)
                     }
                 } finally {
@@ -315,85 +331,105 @@ class MediaRemoteService : Service() {
      * check for them every IDLE_POLL_INTERVAL_MS.
      */
     private fun startStatusPolling() {
-        scope.launch {
+        work.launch {
             while (isActive) {
                 if (!hasBridge()) {
                     showNoBridge()
                     delay(IDLE_POLL_INTERVAL_MS)
                     continue
                 }
-                val alwaysOn = runCatching { settings.settings.first().alwaysShowControls }.getOrDefault(false)
-                val result = guarded { buildClient().status() }
-                result.onSuccess { status ->
-                    connectionError = null
-                    activeRoomName = status.activeRoom
-                    sourceName = status.source
-                    npTitle = status.npTitle
-                    npArtist = status.npArtist
-                    npApp = status.npApp
-                    powerOn = status.power
-                    status.muted?.let { muted = it }
-                    // Bridge play state wins when reported; otherwise keep the locally tracked guess.
-                    status.npPlaying?.let { playing = it }
-                    bridgeReportsVolume = status.volume != null
-                    status.volume?.let { reported ->
-                        // Skip while our own volume ops are still queued or in flight,
-                        // otherwise the poll would snap the slider back.
-                        if (pendingVolumeOps.get() == 0) {
-                            volumeLevel = reported
-                            volumeProvider.setCurrentVolume(reported)
+                val alwaysOn = work.catching {
+                    settings.settings.first().alwaysShowControls
+                }.getOrDefault(false)
+                val token = actions.pollToken()
+                work.runCall(
+                    call = { buildClient().status() },
+                    onResult = { result ->
+                        result.onSuccess { status ->
+                            sourceName = status.source
+                            npTitle = status.npTitle
+                            npArtist = status.npArtist
+                            npApp = status.npApp
+                            powerOn = status.power
+                            // These ignore polls that overlap or predate a local action on the same state.
+                            actions.applyPolledMute(status.muted, token)
+                            actions.applyPolledRoom(status.activeRoom, token)
+                            // Bridge play state wins when reported; otherwise keep the locally tracked guess.
+                            status.npPlaying?.let { playing = it }
+                            bridgeReportsVolume = status.volume != null
+                            status.volume?.let { reported ->
+                                // Skip while our own volume ops are still queued or in flight,
+                                // otherwise the poll would snap the slider back.
+                                if (pendingVolumeOps.get() == 0) {
+                                    volumeLevel = reported
+                                    volumeProvider.setCurrentVolume(reported)
+                                }
+                            }
+                            val hasNowPlaying = status.hasNowPlaying
+                            synchronized(notificationLock) {
+                                stopHold.onPoll(hasNowPlaying)
+                                applyPollResult(hasNowPlaying = hasNowPlaying, alwaysOn = alwaysOn)
+                            }
+                            updateMetadata()
+                        }.onFailure { e ->
+                            val message = e.message ?: e.javaClass.simpleName
+                            Log.w(TAG, "status poll failed: ${e.javaClass.simpleName}")
+                            // A failed poll says nothing about playback: keep the idle streak and,
+                            // for a bounded time, an active card. Before that limit Always show
+                            // controls still activates the card unless Stop is holding it hidden;
+                            // after it the card stays hidden until a successful poll or Stop/Start.
+                            synchronized(notificationLock) {
+                                if (work.isDestroyed()) return@onFailure
+                                val changed = card.onPollFailure(
+                                    message = message,
+                                    alwaysOn = alwaysOn,
+                                    stopHeld = stopHold.isHeld,
+                                )
+                                if (changed) setMediaActive(card.mediaActive)
+                            }
+                            // System media controls read their text from the session metadata,
+                            // so refresh it with the error in the artist field.
+                            updateMetadata()
                         }
-                    }
-                    syncRoomFromBridge(status.activeRoom)
-                    val hasNowPlaying = status.hasNowPlaying
-                    synchronized(notificationLock) {
-                        stopHold.onPoll(hasNowPlaying)
-                        onPollResult(hasNowPlaying = hasNowPlaying, alwaysOn = alwaysOn)
-                    }
-                    updateMetadata()
-                }.onFailure { e ->
-                    connectionError = e.message ?: e.javaClass.simpleName
-                    Log.w(TAG, "status poll failed: ${e.javaClass.simpleName}")
-                    onPollResult(hasNowPlaying = false, alwaysOn = alwaysOn)
-                }
+                    },
+                )
+                if (work.isDestroyed()) return@launch
                 refreshNotification()
-                val interval = if (mediaActive) STATUS_POLL_INTERVAL_MS else IDLE_POLL_INTERVAL_MS
+                val interval = if (card.mediaActive) STATUS_POLL_INTERVAL_MS else IDLE_POLL_INTERVAL_MS
                 withTimeoutOrNull(interval) { pollNow.receive() }
             }
         }
     }
 
-    private suspend fun hasBridge(): Boolean = runCatching {
+    private suspend fun hasBridge(): Boolean = work.catching {
         settings.settings.first().hasAddress && settings.loadToken().isNotBlank() &&
             gate.opener() != null
     }.getOrDefault(false)
 
     /** No bridge to talk to: only the idle notification, and no connection error. */
-    private fun showNoBridge() {
-        connectionError = null
-        idleStreak = 0
-        if (mediaActive) setMediaActive(false)
+    private fun showNoBridge() = synchronized(notificationLock) {
+        if (work.isDestroyed()) return
+        if (card.showNoBridge()) setMediaActive(false)
     }
 
     /**
-     * Applies one poll result to the ACTIVE/IDLE state. Switching to ACTIVE is immediate;
-     * switching to IDLE happens only after IDLE_POLLS_BEFORE_HIDE consecutive idle polls.
+     * Applies one answered status poll to the ACTIVE/IDLE state. Switching to ACTIVE is
+     * immediate; switching to IDLE happens only after IDLE_POLLS_BEFORE_HIDE consecutive
+     * idle polls. Failed polls never call this (see [MediaCardState.onPollFailure]).
      */
-    private fun onPollResult(hasNowPlaying: Boolean, alwaysOn: Boolean) = synchronized(notificationLock) {
-        val wantActive = if (stopHold.isHeld) {
-            false
-        } else if (alwaysOn || hasNowPlaying) {
-            idleStreak = 0
-            true
-        } else {
-            idleStreak++
-            mediaActive && idleStreak < IDLE_POLLS_BEFORE_HIDE
-        }
-        if (wantActive != mediaActive) setMediaActive(wantActive)
+    private fun applyPollResult(hasNowPlaying: Boolean, alwaysOn: Boolean) = synchronized(notificationLock) {
+        if (work.isDestroyed()) return
+        val changed = card.onPollSuccess(
+            hasNowPlaying = hasNowPlaying,
+            alwaysOn = alwaysOn,
+            stopHeld = stopHold.isHeld,
+        )
+        if (changed) setMediaActive(card.mediaActive)
     }
 
     private fun setMediaActive(active: Boolean) = synchronized(notificationLock) {
-        mediaActive = active
+        if (work.isDestroyed()) return
+        card.setActive(active)
         session.isActive = active
         Log.i(TAG, if (active) "state: ACTIVE" else "state: IDLE")
         try {
@@ -410,34 +446,30 @@ class MediaRemoteService : Service() {
      * the idle update when the user has turned off the idle channel, and the media card stays up.
      */
     private fun promoteToForeground() = synchronized(notificationLock) {
+        if (work.isDestroyed()) return
         ServiceCompat.startForeground(
             this,
-            if (mediaActive) MEDIA_NOTIFICATION_ID else IDLE_NOTIFICATION_ID,
+            if (card.mediaActive) MEDIA_NOTIFICATION_ID else IDLE_NOTIFICATION_ID,
             buildNotification(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
         )
     }
 
-    private suspend fun syncRoomFromBridge(name: String) {
-        val room = Room.entries.firstOrNull { it.label.equals(name, ignoreCase = true) } ?: return
-        if (settings.settings.first().activeRoom != room) settings.setActiveRoom(room)
-    }
-
     private fun report(name: String, result: Result<*>) {
-        result.onSuccess { connectionError = null }
-            .onFailure { e ->
-                connectionError = e.message ?: e.javaClass.simpleName
-                Log.w(TAG, "$name failed: ${e.javaClass.simpleName}")
+        if (work.isDestroyed()) return
+        result.onSuccess {
+            synchronized(notificationLock) {
+                if (!work.isDestroyed()) card.onCommandSuccess()
             }
+        }.onFailure { e ->
+            val message = e.message ?: e.javaClass.simpleName
+            Log.w(TAG, "$name failed: ${e.javaClass.simpleName}")
+            synchronized(notificationLock) {
+                if (!work.isDestroyed()) card.onCommandFailure(message)
+            }
+        }
         refreshNotification()
     }
-
-    private suspend fun <T> guarded(block: suspend () -> Result<T>): Result<T> =
-        try {
-            block()
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
 
     private suspend fun buildClient(): ControllerClient {
         val s = settings.settings.first()
@@ -452,41 +484,51 @@ class MediaRemoteService : Service() {
     }
 
     private fun subtitle(): String {
-        connectionError?.let { return "Controller unreachable: $it" }
+        card.errorSubtitle()?.let { return it }
         if (powerOn == false) return "Room off"
-        if (activeRoomName.isBlank()) return "Connected"
+        if (actions.activeRoomName.isBlank()) return "Connected"
+        val room = actions.activeRoomName
         val base = if (npTitle != null) {
-            npApp?.let { "$activeRoomName - $it" } ?: activeRoomName
+            npApp?.let { "$room - $it" } ?: room
         } else {
-            sourceName?.let { "Room: $activeRoomName - $it" } ?: "Room: $activeRoomName"
+            sourceName?.let { "Room: $room - $it" } ?: "Room: $room"
         }
-        return if (roomLocked) "$base (locked)" else base
+        return roomLock.subtitle(base)
     }
 
-    private fun updateMetadata() {
+    private fun updateMetadata() = synchronized(notificationLock) {
+        if (work.isDestroyed()) return
         val title = npTitle
         val metadata = if (title != null) {
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
                 .putString(
                     MediaMetadataCompat.METADATA_KEY_ARTIST,
-                    npArtist ?: npApp ?: sourceName ?: "Control4",
+                    card.metadataArtist(npArtist ?: npApp ?: sourceName ?: "Control4"),
                 )
-                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, activeRoomName)
+                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, actions.activeRoomName)
                 .build()
         } else {
             MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, activeRoomName.ifBlank { "C4 Media Remote" })
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, sourceName ?: "Control4")
+                .putString(
+                    MediaMetadataCompat.METADATA_KEY_TITLE,
+                    actions.activeRoomName.ifBlank { "C4 Media Remote" },
+                )
+                .putString(
+                    MediaMetadataCompat.METADATA_KEY_ARTIST,
+                    card.metadataArtist(sourceName ?: "Control4"),
+                )
                 .build()
         }
         session.setMetadata(metadata)
         updatePlaybackState()
     }
 
-    /** Updates the media card. The idle notification never changes, so there is nothing to refresh while IDLE. */
+    /** Updates whichever notification is showing: the media card or the idle one with any error. */
     private fun refreshNotification() = synchronized(notificationLock) {
-        if (mediaActive) notificationManager.notify(MEDIA_NOTIFICATION_ID, buildNotification())
+        if (work.isDestroyed()) return
+        val id = if (card.mediaActive) MEDIA_NOTIFICATION_ID else IDLE_NOTIFICATION_ID
+        notificationManager.notify(id, buildNotification())
     }
 
     /**
@@ -508,7 +550,7 @@ class MediaRemoteService : Service() {
                     PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS,
             )
             .addCustomAction(
-                if (muted) {
+                if (actions.muted) {
                     PlaybackStateCompat.CustomAction.Builder(
                         ACTION_MUTE_TOGGLE, "Unmute", android.R.drawable.ic_lock_silent_mode,
                     ).build()
@@ -524,13 +566,13 @@ class MediaRemoteService : Service() {
                 ).build(),
             )
             .addCustomAction(
-                if (roomLocked) {
+                if (roomLock.locked) {
                     PlaybackStateCompat.CustomAction.Builder(
-                        ACTION_LOCK_ROOM, "Unlock room", android.R.drawable.ic_lock_idle_lock,
+                        ACTION_LOCK_ROOM, roomLock.actionLabel, android.R.drawable.ic_lock_idle_lock,
                     ).build()
                 } else {
                     PlaybackStateCompat.CustomAction.Builder(
-                        ACTION_LOCK_ROOM, "Lock room", R.drawable.ic_room_unlocked,
+                        ACTION_LOCK_ROOM, roomLock.actionLabel, R.drawable.ic_room_unlocked,
                     ).build()
                 },
             )
@@ -542,7 +584,7 @@ class MediaRemoteService : Service() {
             .build()
 
     private fun buildNotification(): Notification =
-        if (mediaActive) buildMediaNotification() else buildIdleNotification()
+        if (card.mediaActive) buildMediaNotification() else buildIdleNotification()
 
     /** Minimal, silent, secret-visibility notification used while IDLE. Has no actions. */
     private fun buildIdleNotification(): Notification {
@@ -552,7 +594,7 @@ class MediaRemoteService : Service() {
         return NotificationCompat.Builder(this, IDLE_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle("C4 Media Remote")
-            .setContentText("Idle - nothing playing")
+            .setContentText(card.idleNotificationText())
             .setContentIntent(openApp)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -652,6 +694,8 @@ class MediaRemoteService : Service() {
         const val IDLE_POLL_INTERVAL_MS = 10_000L
         /** Consecutive idle polls required before switching from ACTIVE to IDLE. */
         const val IDLE_POLLS_BEFORE_HIDE = 3
+        /** How long an active card is kept through failed polls before hiding. */
+        const val FAILURE_HIDE_AFTER_MS = MediaCardState.DEFAULT_FAILURE_HIDE_AFTER_MS
         const val MIN_VOLUME_INTERVAL_MS = 200L
         /** Optimistic local nudge per volume key press while the bridge reports volume; corrected on the next poll. */
         const val OPTIMISTIC_STEP = 2

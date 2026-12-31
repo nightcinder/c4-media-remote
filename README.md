@@ -25,8 +25,17 @@ The app can also send the phone's next alarm to a wake light server. See
   notification stays.
 - Copies volume, mute, power, source and now-playing data (title, artist, app, play
   state) into the media card.
-- Hides the media card after 3 idle polls when nothing plays. A small silent
-  notification stays (you can turn off its "Media remote idle" category). Turn on **Always show controls** to keep the card visible.
+- Hides the media card after 3 idle polls when nothing plays. A failed status poll is
+  not an idle poll: the idle streak is unchanged, and an active card stays up and
+  shows the connection or certificate error until a poll succeeds, for up to about a
+  minute of consecutive failures. After that minute it hides so it stops taking the
+  phone's volume keys, even with **Always show controls** on, and stays hidden through
+  further failed polls until a poll succeeds or **Stop** / **Start media session**
+  resets it. Before that minute, **Always show controls** still shows the card on a
+  failed poll unless **Stop** is holding it hidden. The error is also shown in the idle
+  notification and in the session metadata (artist), which Android 11+ media controls
+  read. The small silent notification stays (you can turn off its "Media remote idle"
+  category).
 - The phone marks a paused media control inactive after 10 minutes (Android SystemUI
   `PAUSED_MEDIA_TIMEOUT`), which hides it from the lock screen and collapsed quick
   settings. With Media resumption on, the expanded quick settings carousel can still
@@ -39,6 +48,13 @@ The app can also send the phone's next alarm to a wake light server. See
   controls** does not override this timeout.
 - Queues volume changes and sends at most one every 200 ms. A status poll does not
   overwrite a volume change that is still queued, so the slider does not jump back.
+- Runs the network custom actions (mute and cycle room) one at a time in tap order, so
+  two quick cycle taps alternate rooms and two quick mute taps send mute then unmute.
+  Lock room is a local, atomic settings edit, so it runs outside that queue and never
+  waits behind a network command. While a room or mute command is in flight, status
+  polls do not overwrite its local state, and a poll that started before the command
+  cannot revert it. A failed mute or cycle command rolls back its local change and
+  shows the error; it is not retried automatically, so tap again.
 - Copies the bridge's active room on each poll. A room change from another remote
   shows up in the app.
 - **Stop** on the media card stops the service. With [Wake light](#wake-light) on, it
@@ -51,7 +67,10 @@ The app can also send the phone's next alarm to a wake light server. See
 The bridge controls two rooms: **Upstairs** and **Downstairs**.
 
 **Cycle room** switches the active room. **Lock room** stops the app from cycling. The
-notification then shows `(locked)`. The lock is a setting in the app.
+notification then shows `(locked)`. The lock is one saved setting: the switch in Settings
+applies on **Save**, the media action toggles it immediately, and while Settings is open
+an outside change replaces an unsaved flip so **Save** cannot write back a stale value.
+The active room works the same way.
 
 ## Requirements
 
@@ -75,7 +94,7 @@ are missing.
 
 1. Install the app (see Build and install).
 2. Open the app. Enter the controller address, port and bearer token.
-3. Pick the active room. Turn on **Lock room** or **Always show controls** if you want
+3. Pick the active room. Turn on **Always show controls** or **Lock room** if you want
    them.
 4. Tap **Save**.
 5. Tap **Test connection**. The app shows the bridge version and the active room.
@@ -271,7 +290,7 @@ Or install the APK directly:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The app id is `com.nightcinder.c4mediaremote`. The version is 0.3.1.
+The app id is `com.nightcinder.c4mediaremote`. The version is 0.3.2.
 
 For debugging, `MediaRemoteService` has a `USE_STUB_CONTROLLER` switch. When it is
 true, the app sends every bridge call to `StubControllerClient` instead of the network.
@@ -282,10 +301,11 @@ Wake light is not affected. Keep it false for real use.
 - Working: HTTP client, now-playing, volume, mute, room cycle and lock, polling and
   auto-hide.
 - JVM unit tests cover the Wake light payload, send and retry logic, the home network
-  check, and certificate pinning against local TLS servers
-  (`./gradlew testDebugUnitTest`; the pinning tests also need `openssl`). There are no
-  device tests. CI (`.github/workflows/ci.yml`) runs the unit tests on every pull
-  request and push to main.
+  check, room-lock settings, certificate pinning against local TLS servers, custom
+  action serialization and stale-poll handling (`./gradlew testDebugUnitTest`; the
+  pinning tests also need `openssl`). There are no device tests. CI
+  (`.github/workflows/ci.yml`) runs the unit tests on every pull request and push to
+  main.
 - Cleartext HTTP is still allowed for all hosts in `network_security_config.xml`,
   because a server without a pin uses it. The controller address is a user-entered
   local IP, and the network security config cannot match IP ranges. The bridge driver

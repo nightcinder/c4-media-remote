@@ -82,8 +82,17 @@ fun SettingsScreen(
     val gate = remember { homeGate(context, repo::loadHomeNetwork) }
     val home by repo.homeNetwork.collectAsState(initial = null)
     var homeMessage by remember { mutableStateOf("") }
-    // The stored settings, for the pins: those change with Trust and Remove, not with Save.
+    // The stored settings, for the pins and for keeping room and lock in sync with
+    // changes made outside this screen (media actions, Trust, Remove).
     val stored by repo.settings.collectAsState(initial = null)
+
+    // An outside change replaces an unsaved flip so Save cannot write back a stale value.
+    LaunchedEffect(stored?.roomLocked) {
+        stored?.let { locked = it.roomLocked }
+    }
+    LaunchedEffect(stored?.activeRoom) {
+        stored?.let { room = it.activeRoom }
+    }
 
     LaunchedEffect(Unit) {
         val s = repo.settings.first()
@@ -165,7 +174,11 @@ fun SettingsScreen(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(checked = locked, onCheckedChange = { locked = it })
+            Switch(
+                checked = locked,
+                enabled = loaded && stored != null,
+                onCheckedChange = { locked = it },
+            )
             Spacer(modifier = Modifier.width(8.dp))
             Text("Lock room")
         }
