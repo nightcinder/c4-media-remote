@@ -7,8 +7,10 @@ package com.nightcinder.c4mediaremote.service
  * Only an answered status poll changes [mediaActive] and [idleStreak]. A failed poll
  * says nothing about playback: it records [connectionError] and leaves the idle streak
  * unchanged. An active card is kept through failures only for a bounded time, because
- * it takes over the phone's volume keys. With always-show-controls on, a failed poll
- * still activates the card unless Stop is holding it hidden.
+ * it takes over the phone's volume keys. After that bound, the card stays hidden
+ * through further failures - even with always-show-controls on - until a successful
+ * poll (or Stop/Start) resets the failure run. Before the bound, always-show-controls
+ * still activates the card on a failed poll unless Stop is holding it hidden.
  */
 class MediaCardState(
     private val idlePollsBeforeHide: Int,
@@ -33,6 +35,9 @@ class MediaCardState(
     /** Clock reading when the current run of failed status polls began; null after a success. */
     private var failureSinceMs: Long? = null
 
+    /** True after the failure bound expired; further failures stay hidden until a success resets it. */
+    private var hiddenByFailure = false
+
     /**
      * Applies one answered status poll. Switching to ACTIVE is immediate; switching to
      * IDLE happens only after [idlePollsBeforeHide] idle polls in a row. Returns true
@@ -41,6 +46,7 @@ class MediaCardState(
     fun onPollSuccess(hasNowPlaying: Boolean, alwaysOn: Boolean, stopHeld: Boolean): Boolean {
         connectionError = null
         failureSinceMs = null
+        hiddenByFailure = false
         val wantActive = if (stopHeld) {
             false
         } else if (alwaysOn || hasNowPlaying) {
@@ -55,10 +61,12 @@ class MediaCardState(
 
     /**
      * Records a failed status poll. Playback and the idle streak are unchanged: a failure
-     * is not an idle poll. With [alwaysOn] on, the card is shown even on a failed poll
-     * unless [stopHeld] keeps it hidden. Otherwise an active card stays only until the
-     * current run of failures reaches [failureHideAfterMs], then hides so it stops taking
-     * the phone's volume keys. Returns true when [mediaActive] changed.
+     * is not an idle poll. Before the [failureHideAfterMs] bound, [alwaysOn] activates or
+     * keeps the card shown unless [stopHeld] holds it hidden. Once the current run of
+     * failures reaches the bound, the card hides and stays hidden through further failures
+     * (even with [alwaysOn]) until a successful poll or Stop/Start resets the run, so a
+     * failed bridge does not flicker the card back on every poll. Returns true when
+     * [mediaActive] changed.
      */
     fun onPollFailure(
         message: String,
@@ -68,19 +76,20 @@ class MediaCardState(
         connectionError = message
         val now = clock()
         val started = failureSinceMs ?: now.also { failureSinceMs = it }
+        if (now - started >= failureHideAfterMs) hiddenByFailure = true
         val wantActive = when {
             stopHeld -> false
+            hiddenByFailure -> false
             alwaysOn -> true
             !mediaActive -> false
-            else -> now - started < failureHideAfterMs
+            else -> true
         }
         return setActive(wantActive)
     }
 
-    /** A command (not a status poll) succeeded. */
+    /** A command (not a status poll) succeeded; the failure poll run is unchanged. */
     fun onCommandSuccess() {
         connectionError = null
-        failureSinceMs = null
     }
 
     /** A command (not a status poll) failed. */
@@ -95,6 +104,7 @@ class MediaCardState(
     fun showNoBridge(): Boolean {
         connectionError = null
         failureSinceMs = null
+        hiddenByFailure = false
         idleStreak = 0
         return setActive(false)
     }
@@ -105,6 +115,7 @@ class MediaCardState(
      */
     fun onStopHeld(): Boolean {
         failureSinceMs = null
+        hiddenByFailure = false
         idleStreak = 0
         return setActive(false)
     }

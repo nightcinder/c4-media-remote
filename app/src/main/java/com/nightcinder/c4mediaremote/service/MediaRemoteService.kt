@@ -375,8 +375,9 @@ class MediaRemoteService : Service() {
                             val message = e.message ?: e.javaClass.simpleName
                             Log.w(TAG, "status poll failed: ${e.javaClass.simpleName}")
                             // A failed poll says nothing about playback: keep the idle streak and,
-                            // for a bounded time, an active card. With Always show controls on, a
-                            // failure still activates the card unless Stop is holding it hidden.
+                            // for a bounded time, an active card. Before that limit Always show
+                            // controls still activates the card unless Stop is holding it hidden;
+                            // after it the card stays hidden until a successful poll or Stop/Start.
                             synchronized(notificationLock) {
                                 if (work.isDestroyed()) return@onFailure
                                 val changed = card.onPollFailure(

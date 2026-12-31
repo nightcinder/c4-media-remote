@@ -251,10 +251,37 @@ class MediaCardStateTest {
     }
 
     @Test
-    fun alwaysShowControlsStaysActiveThroughAFailurePastTheTimeout() {
+    fun alwaysShowControlsHidesAfterTheFailureTimeoutAndStaysHiddenUntilSuccess() {
         assertTrue(card.onPollFailure("timeout", alwaysOn = true, stopHeld = false))
-        now += 120_000L
+        assertTrue(card.mediaActive)
+
+        now += 60_000L
+        assertTrue(card.onPollFailure("timeout", alwaysOn = true, stopHeld = false))
+        assertFalse(card.mediaActive)
+        assertEquals("timeout", card.connectionError)
+
+        // Further failed polls stay hidden instead of flickering the card back on.
+        now += 3_000L
         assertFalse(card.onPollFailure("timeout", alwaysOn = true, stopHeld = false))
+        assertFalse(card.mediaActive)
+
+        // A successful poll resets the run and Always show controls can show the card again.
+        assertTrue(card.onPollSuccess(hasNowPlaying = false, alwaysOn = true, stopHeld = false))
+        assertTrue(card.mediaActive)
+        assertNull(card.connectionError)
+    }
+
+    @Test
+    fun stopAndStartResetsTheFailureTimeoutLatch() {
+        assertTrue(card.onPollFailure("timeout", alwaysOn = true, stopHeld = false))
+        now += 60_000L
+        assertTrue(card.onPollFailure("timeout", alwaysOn = true, stopHeld = false))
+        assertFalse(card.mediaActive)
+
+        // Stop resets the failure run; Start then allows Always show controls again.
+        assertFalse(card.onStopHeld())
+        now += 1_000L
+        assertTrue(card.onPollFailure("timeout", alwaysOn = true, stopHeld = false))
         assertTrue(card.mediaActive)
     }
 }

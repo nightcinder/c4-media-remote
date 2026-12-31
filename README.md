@@ -28,9 +28,11 @@ The app can also send the phone's next alarm to a wake light server. See
 - Hides the media card after 3 idle polls when nothing plays. A failed status poll is
   not an idle poll: the idle streak is unchanged, and an active card stays up and
   shows the connection or certificate error until a poll succeeds, for up to about a
-  minute of consecutive failures. After that it hides so it stops taking the phone's
-  volume keys. With **Always show controls** on, a failed poll still shows the card
-  unless **Stop** is holding it hidden. The error is also shown in the idle
+  minute of consecutive failures. After that minute it hides so it stops taking the
+  phone's volume keys, even with **Always show controls** on, and stays hidden through
+  further failed polls until a poll succeeds or **Stop** / **Start media session**
+  resets it. Before that minute, **Always show controls** still shows the card on a
+  failed poll unless **Stop** is holding it hidden. The error is also shown in the idle
   notification and in the session metadata (artist), which Android 11+ media controls
   read. The small silent notification stays (you can turn off its "Media remote idle"
   category).
