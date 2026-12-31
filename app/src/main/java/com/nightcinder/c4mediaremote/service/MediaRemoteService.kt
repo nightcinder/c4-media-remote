@@ -53,13 +53,13 @@ class MediaRemoteService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var settings: SettingsRepository
+    private lateinit var roomLock: RoomLock
     private lateinit var session: MediaSessionCompat
     private lateinit var notificationManager: NotificationManager
     private lateinit var alarmReporter: AlarmReporter
     private lateinit var gate: HomeGate<Network>
 
     @Volatile private var muted = false
-    @Volatile private var roomLocked = false
     @Volatile private var volumeLevel = 50
     @Volatile private var activeRoomName = ""
     @Volatile private var sourceName: String? = null
@@ -143,9 +143,8 @@ class MediaRemoteService : Service() {
                     report("set_active_room", result)
                 }
                 ACTION_LOCK_ROOM -> scope.launch {
-                    settings.toggleRoomLock()
-                    roomLocked = settings.settings.first().roomLocked
-                    updatePlaybackState()
+                    // The observer republishes the card with the new saved state.
+                    roomLock.toggle()
                 }
                 else -> Log.w(TAG, "Unknown custom action: $action")
             }
@@ -155,6 +154,7 @@ class MediaRemoteService : Service() {
     override fun onCreate() {
         super.onCreate()
         settings = SettingsRepository(this)
+        roomLock = RoomLock(settings)
         notificationManager = getSystemService(NotificationManager::class.java)
         createChannels()
         session = MediaSessionCompat(this, "C4MediaRemote").apply {
@@ -169,6 +169,7 @@ class MediaRemoteService : Service() {
             isActive = false
         }
         updateMetadata()
+        scope.launch { roomLock.observe { updatePlaybackState() } }
         gate = homeGate(this, settings::loadHomeNetwork)
         startVolumeWorker()
         startStatusPolling()
@@ -460,7 +461,7 @@ class MediaRemoteService : Service() {
         } else {
             sourceName?.let { "Room: $activeRoomName - $it" } ?: "Room: $activeRoomName"
         }
-        return if (roomLocked) "$base (locked)" else base
+        return roomLock.subtitle(base)
     }
 
     private fun updateMetadata() {
@@ -524,13 +525,13 @@ class MediaRemoteService : Service() {
                 ).build(),
             )
             .addCustomAction(
-                if (roomLocked) {
+                if (roomLock.locked) {
                     PlaybackStateCompat.CustomAction.Builder(
-                        ACTION_LOCK_ROOM, "Unlock room", android.R.drawable.ic_lock_idle_lock,
+                        ACTION_LOCK_ROOM, roomLock.actionLabel, android.R.drawable.ic_lock_idle_lock,
                     ).build()
                 } else {
                     PlaybackStateCompat.CustomAction.Builder(
-                        ACTION_LOCK_ROOM, "Lock room", R.drawable.ic_room_unlocked,
+                        ACTION_LOCK_ROOM, roomLock.actionLabel, R.drawable.ic_room_unlocked,
                     ).build()
                 },
             )

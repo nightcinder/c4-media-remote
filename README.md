@@ -51,7 +51,8 @@ The app can also send the phone's next alarm to a wake light server. See
 The bridge controls two rooms: **Upstairs** and **Downstairs**.
 
 **Cycle room** switches the active room. **Lock room** stops the app from cycling. The
-notification then shows `(locked)`. The lock is a setting in the app.
+notification then shows `(locked)`. The lock is one saved setting: the switch in Settings
+and the media action update it immediately, and **Save** does not overwrite it.
 
 ## Requirements
 
@@ -75,8 +76,8 @@ are missing.
 
 1. Install the app (see Build and install).
 2. Open the app. Enter the controller address, port and bearer token.
-3. Pick the active room. Turn on **Lock room** or **Always show controls** if you want
-   them.
+3. Pick the active room. Turn on **Always show controls** if you want it. **Lock room**
+   saves as soon as you tap its switch.
 4. Tap **Save**.
 5. Tap **Test connection**. The app shows the bridge version and the active room.
 6. On the home Wi-Fi, tap **This Wi-Fi is home**. See [Home network](#home-network).
@@ -271,7 +272,7 @@ Or install the APK directly:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The app id is `com.nightcinder.c4mediaremote`. The version is 0.3.1.
+The app id is `com.nightcinder.c4mediaremote`. The version is 0.3.2.
 
 For debugging, `MediaRemoteService` has a `USE_STUB_CONTROLLER` switch. When it is
 true, the app sends every bridge call to `StubControllerClient` instead of the network.
@@ -282,7 +283,7 @@ Wake light is not affected. Keep it false for real use.
 - Working: HTTP client, now-playing, volume, mute, room cycle and lock, polling and
   auto-hide.
 - JVM unit tests cover the Wake light payload, send and retry logic, the home network
-  check, and certificate pinning against local TLS servers
+  check, room-lock settings and certificate pinning against local TLS servers
   (`./gradlew testDebugUnitTest`; the pinning tests also need `openssl`). There are no
   device tests. CI (`.github/workflows/ci.yml`) runs the unit tests on every pull
   request and push to main.

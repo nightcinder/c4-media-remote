@@ -60,16 +60,31 @@ data class AppSettings(
 /** The two servers the app talks to. */
 enum class Server { BRIDGE, ALARM }
 
+/**
+ * The saved room-lock setting and the only operations that change it. Both the settings
+ * screen and the media action write here, and every reader observes [roomLocked].
+ */
+interface RoomLockStore {
+    val roomLocked: Flow<Boolean>
+    suspend fun setRoomLocked(locked: Boolean)
+    suspend fun toggleRoomLock()
+}
+
 private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
 /**
  * Non-secret settings live in DataStore. The bearer token and the wake light token live in
  * EncryptedSharedPreferences (AES256-GCM master key in the Android Keystore).
  */
-class SettingsRepository(context: Context) {
+class SettingsRepository private constructor(
+    private val store: DataStore<Preferences>,
+    private val appContext: Context?,
+) : RoomLockStore {
 
-    private val appContext = context.applicationContext
-    private val store = appContext.settingsStore
+    constructor(context: Context) : this(context.applicationContext.settingsStore, context.applicationContext)
+
+    /** Test hook for the settings store; the token methods still need the Context constructor. */
+    internal constructor(store: DataStore<Preferences>) : this(store, null)
 
     private val keyAddress = stringPreferencesKey("controller_address")
     private val keyPort = intPreferencesKey("controller_port")
@@ -102,12 +117,18 @@ class SettingsRepository(context: Context) {
         )
     }
 
+    override val roomLocked: Flow<Boolean> = settings.map { it.roomLocked }
+
+    /**
+     * Saves the settings edited on the settings screen. Room lock is intentionally not written
+     * here: [setRoomLocked] and [toggleRoomLock] are the only writers, so Save cannot overwrite
+     * a lock change made from the media controls with a stale screen snapshot.
+     */
     suspend fun save(settings: AppSettings) {
         store.edit { p ->
             p[keyAddress] = settings.address
             p[keyPort] = settings.port
             p[keyRoom] = settings.activeRoom.name
-            p[keyLock] = settings.roomLocked
             p[keyAlwaysShow] = settings.alwaysShowControls
             p[keyAlarmEnabled] = settings.alarmEnabled
             p[keyAlarmAddress] = settings.alarmAddress
@@ -150,7 +171,11 @@ class SettingsRepository(context: Context) {
         store.edit { it[keyRoom] = room.name }
     }
 
-    suspend fun toggleRoomLock() {
+    override suspend fun setRoomLocked(locked: Boolean) {
+        store.edit { it[keyLock] = locked }
+    }
+
+    override suspend fun toggleRoomLock() {
         store.edit { it[keyLock] = !(it[keyLock] ?: false) }
     }
 
@@ -176,11 +201,12 @@ class SettingsRepository(context: Context) {
     }
 
     private val tokenPrefs: SharedPreferences by lazy {
+        val context = requireNotNull(appContext) { "token storage needs a Context" }
         val masterKeyAlias = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC)
         EncryptedSharedPreferences.create(
             TOKEN_PREFS_FILE,
             masterKeyAlias,
-            appContext,
+            context,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
         )
