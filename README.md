@@ -42,6 +42,12 @@ The app can also send the phone's next alarm to a wake light server. See
   controls** does not override this timeout.
 - Queues volume changes and sends at most one every 200 ms. A status poll does not
   overwrite a volume change that is still queued, so the slider does not jump back.
+- Runs custom actions (mute, cycle room, lock room) one at a time in tap order, so two
+  quick cycle taps alternate rooms and two quick mute taps send mute then unmute. While
+  a room or mute command is in flight, status polls do not overwrite its local state,
+  and a poll that started before the command cannot revert it. A failed mute or cycle
+  command rolls back its local change and shows the error; it is not retried
+  automatically, so tap again.
 - Copies the bridge's active room on each poll. A room change from another remote
   shows up in the app.
 - **Stop** on the media card stops the service. With [Wake light](#wake-light) on, it
@@ -286,10 +292,11 @@ Wake light is not affected. Keep it false for real use.
 - Working: HTTP client, now-playing, volume, mute, room cycle and lock, polling and
   auto-hide.
 - JVM unit tests cover the Wake light payload, send and retry logic, the home network
-  check, room-lock settings and certificate pinning against local TLS servers
-  (`./gradlew testDebugUnitTest`; the pinning tests also need `openssl`). There are no
-  device tests. CI (`.github/workflows/ci.yml`) runs the unit tests on every pull
-  request and push to main.
+  check, room-lock settings, certificate pinning against local TLS servers, custom
+  action serialization and stale-poll handling (`./gradlew testDebugUnitTest`; the
+  pinning tests also need `openssl`). There are no device tests. CI
+  (`.github/workflows/ci.yml`) runs the unit tests on every pull request and push to
+  main.
 - Cleartext HTTP is still allowed for all hosts in `network_security_config.xml`,
   because a server without a pin uses it. The controller address is a user-entered
   local IP, and the network security config cannot match IP ranges. The bridge driver

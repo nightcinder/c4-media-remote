@@ -58,10 +58,9 @@ class MediaRemoteService : Service() {
     private lateinit var notificationManager: NotificationManager
     private lateinit var alarmReporter: AlarmReporter
     private lateinit var gate: HomeGate<Network>
+    private lateinit var actions: CustomActionCoordinator
 
-    @Volatile private var muted = false
     @Volatile private var volumeLevel = 50
-    @Volatile private var activeRoomName = ""
     @Volatile private var sourceName: String? = null
     /** Now-playing data from the bridge; npTitle null means no fresh data, so the room-based fallback is used. */
     @Volatile private var npTitle: String? = null
@@ -109,40 +108,9 @@ class MediaRemoteService : Service() {
 
         override fun onCustomAction(action: String?, extras: Bundle?) {
             when (action) {
-                ACTION_MUTE_TOGGLE -> scope.launch {
-                    val toMute = !muted
-                    // Optimistic: flip and republish immediately so the icon reflects the new state.
-                    muted = toMute
-                    updatePlaybackState()
-                    val result = guarded {
-                        val c = buildClient()
-                        if (toMute) c.mute() else c.unmute()
-                    }
-                    result.onFailure {
-                        muted = !toMute
-                        updatePlaybackState()
-                    }
-                    report(if (toMute) "mute" else "unmute", result)
-                }
-                ACTION_CYCLE_ROOM -> scope.launch {
-                    val current = settings.settings.first()
-                    if (current.roomLocked) {
-                        Log.i(TAG, "cycle_room ignored: room is locked")
-                        return@launch
-                    }
-                    val next: Room = current.activeRoom.next()
-                    val result = guarded { buildClient().setActiveRoom(next) }
-                    result.onSuccess {
-                        settings.setActiveRoom(next)
-                        activeRoomName = next.label
-                        updateMetadata()
-                    }
-                    report("set_active_room", result)
-                }
-                ACTION_LOCK_ROOM -> scope.launch {
-                    // The observer republishes the card with the new saved state.
-                    roomLock.toggle()
-                }
+                ACTION_MUTE_TOGGLE -> actions.submit(CustomAction.MUTE_TOGGLE)
+                ACTION_CYCLE_ROOM -> actions.submit(CustomAction.CYCLE_ROOM)
+                ACTION_LOCK_ROOM -> actions.submit(CustomAction.LOCK_ROOM)
                 else -> Log.w(TAG, "Unknown custom action: $action")
             }
         }
@@ -152,6 +120,18 @@ class MediaRemoteService : Service() {
         super.onCreate()
         settings = SettingsRepository(this)
         roomLock = RoomLock(settings)
+        actions = CustomActionCoordinator(
+            scope = scope,
+            client = ::buildClient,
+            store = object : CustomActionStore {
+                override suspend fun load() = settings.settings.first()
+                override suspend fun setActiveRoom(room: Room) = settings.setActiveRoom(room)
+                override suspend fun toggleRoomLock() = roomLock.toggle()
+            },
+            onStateChanged = ::onActionStateChanged,
+            onResult = ::report,
+            log = { Log.i(TAG, it) },
+        )
         notificationManager = getSystemService(NotificationManager::class.java)
         createChannels()
         session = MediaSessionCompat(this, "C4MediaRemote").apply {
@@ -252,6 +232,13 @@ class MediaRemoteService : Service() {
         }
     }
 
+    private fun onActionStateChanged(state: ActionState) {
+        when (state) {
+            ActionState.MUTE, ActionState.LOCK -> updatePlaybackState()
+            ActionState.ROOM -> updateMetadata()
+        }
+    }
+
     private fun updatePlaybackState() {
         session.setPlaybackState(buildPlaybackState())
         refreshNotification()
@@ -320,15 +307,18 @@ class MediaRemoteService : Service() {
                     continue
                 }
                 val alwaysOn = runCatching { settings.settings.first().alwaysShowControls }.getOrDefault(false)
+                val token = actions.pollToken()
                 val result = guarded { buildClient().status() }
                 result.onSuccess { status ->
-                    activeRoomName = status.activeRoom
+
                     sourceName = status.source
                     npTitle = status.npTitle
                     npArtist = status.npArtist
                     npApp = status.npApp
                     powerOn = status.power
-                    status.muted?.let { muted = it }
+                    // These ignore polls that overlap or predate a local action on the same state.
+                    actions.applyPolledMute(status.muted, token)
+                    actions.applyPolledRoom(status.activeRoom, token)
                     // Bridge play state wins when reported; otherwise keep the locally tracked guess.
                     status.npPlaying?.let { playing = it }
                     bridgeReportsVolume = status.volume != null
@@ -340,7 +330,6 @@ class MediaRemoteService : Service() {
                             volumeProvider.setCurrentVolume(reported)
                         }
                     }
-                    syncRoomFromBridge(status.activeRoom)
                     val hasNowPlaying = status.hasNowPlaying
                     synchronized(notificationLock) {
                         stopHold.onPoll(hasNowPlaying)
@@ -411,11 +400,6 @@ class MediaRemoteService : Service() {
         )
     }
 
-    private suspend fun syncRoomFromBridge(name: String) {
-        val room = Room.entries.firstOrNull { it.label.equals(name, ignoreCase = true) } ?: return
-        if (settings.settings.first().activeRoom != room) settings.setActiveRoom(room)
-    }
-
     private fun report(name: String, result: Result<*>) {
         result.onSuccess {
             synchronized(notificationLock) { card.onCommandSuccess() }
@@ -449,11 +433,12 @@ class MediaRemoteService : Service() {
     private fun subtitle(): String {
         card.connectionError?.let { return "Controller unreachable: $it" }
         if (powerOn == false) return "Room off"
-        if (activeRoomName.isBlank()) return "Connected"
+        if (actions.activeRoomName.isBlank()) return "Connected"
+        val room = actions.activeRoomName
         val base = if (npTitle != null) {
-            npApp?.let { "$activeRoomName - $it" } ?: activeRoomName
+            npApp?.let { "$room - $it" } ?: room
         } else {
-            sourceName?.let { "Room: $activeRoomName - $it" } ?: "Room: $activeRoomName"
+            sourceName?.let { "Room: $room - $it" } ?: "Room: $room"
         }
         return roomLock.subtitle(base)
     }
@@ -467,11 +452,14 @@ class MediaRemoteService : Service() {
                     MediaMetadataCompat.METADATA_KEY_ARTIST,
                     npArtist ?: npApp ?: sourceName ?: "Control4",
                 )
-                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, activeRoomName)
+                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, actions.activeRoomName)
                 .build()
         } else {
             MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, activeRoomName.ifBlank { "C4 Media Remote" })
+                .putString(
+                    MediaMetadataCompat.METADATA_KEY_TITLE,
+                    actions.activeRoomName.ifBlank { "C4 Media Remote" },
+                )
                 .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, sourceName ?: "Control4")
                 .build()
         }
@@ -503,7 +491,7 @@ class MediaRemoteService : Service() {
                     PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS,
             )
             .addCustomAction(
-                if (muted) {
+                if (actions.muted) {
                     PlaybackStateCompat.CustomAction.Builder(
                         ACTION_MUTE_TOGGLE, "Unmute", android.R.drawable.ic_lock_silent_mode,
                     ).build()
