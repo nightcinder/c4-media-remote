@@ -8,7 +8,12 @@ import org.junit.Test
 
 class MediaCardStateTest {
 
-    private val card = MediaCardState(idlePollsBeforeHide = 3)
+    private var now = 0L
+    private val card = MediaCardState(
+        idlePollsBeforeHide = 3,
+        failureHideAfterMs = 60_000L,
+        clock = { now },
+    )
 
     private fun playing() {
         assertTrue(card.onPollSuccess(hasNowPlaying = true, alwaysOn = false, stopHeld = false))
@@ -137,5 +142,119 @@ class MediaCardStateTest {
         card.onCommandSuccess()
         assertTrue(card.mediaActive)
         assertNull(card.connectionError)
+    }
+
+    @Test
+    fun aFailedFirstPollWithAlwaysShowControlsActivatesTheCard() {
+        assertTrue(card.onPollFailure("certificate changed", alwaysOn = true, stopHeld = false))
+        assertTrue(card.mediaActive)
+        assertEquals("certificate changed", card.connectionError)
+        assertEquals(0, card.idleStreak)
+    }
+
+    @Test
+    fun aFailedFirstPollWithAlwaysShowControlsOffDoesNotActivateTheCard() {
+        assertFalse(card.onPollFailure("certificate changed", alwaysOn = false, stopHeld = false))
+        assertFalse(card.mediaActive)
+        assertEquals("certificate changed", card.connectionError)
+    }
+
+    @Test
+    fun activeCardHidesAfterFailureLimitExpires() {
+        playing()
+        assertTrue(card.mediaActive)
+
+        card.onPollFailure("timeout", alwaysOn = false, stopHeld = false)
+        now += 59_999L
+        assertFalse(card.onPollFailure("timeout", alwaysOn = false, stopHeld = false))
+        assertTrue(card.mediaActive)
+
+        now += 1L
+        assertTrue(card.onPollFailure("timeout", alwaysOn = false, stopHeld = false))
+        assertFalse(card.mediaActive)
+        assertEquals("timeout", card.connectionError)
+
+        // Further failures keep the card hidden.
+        now += 60_000L
+        assertFalse(card.onPollFailure("timeout", alwaysOn = false, stopHeld = false))
+        assertFalse(card.mediaActive)
+    }
+
+    @Test
+    fun aSuccessfulPollRestartsTheFailureWindow() {
+        playing()
+        card.onPollFailure("timeout")
+        now += 50_000L
+        assertTrue(card.mediaActive)
+
+        card.onPollSuccess(hasNowPlaying = true, alwaysOn = false, stopHeld = false)
+        now += 50_000L
+        card.onPollFailure("timeout")
+        assertTrue(card.mediaActive)
+
+        now += 59_999L
+        assertFalse(card.onPollFailure("timeout"))
+        assertTrue(card.mediaActive)
+
+        now += 1L
+        assertTrue(card.onPollFailure("timeout"))
+        assertFalse(card.mediaActive)
+    }
+
+    @Test
+    fun aFailureWhileIdleDoesNotActivateTheCardButShowsTheErrorEverywhere() {
+        assertFalse(card.onPollFailure("connection refused", alwaysOn = false, stopHeld = false))
+        assertFalse(card.mediaActive)
+        assertEquals("connection refused", card.connectionError)
+        assertEquals(
+            "Controller unreachable: connection refused",
+            card.errorSubtitle(),
+        )
+        assertEquals(
+            "Controller unreachable: connection refused",
+            card.idleNotificationText(),
+        )
+        assertEquals(
+            "Controller unreachable: connection refused",
+            card.metadataArtist("Control4"),
+        )
+    }
+
+    @Test
+    fun idleTextAndMetadataFallBackWhenThereIsNoError() {
+        assertEquals("Idle - nothing playing", card.idleNotificationText())
+        assertEquals("Control4", card.metadataArtist("Control4"))
+        assertNull(card.errorSubtitle())
+
+        playing()
+        card.onPollFailure("timeout")
+        assertEquals("Controller unreachable: timeout", card.idleNotificationText())
+        assertEquals("Controller unreachable: timeout", card.metadataArtist("Artist"))
+
+        card.onPollSuccess(hasNowPlaying = true, alwaysOn = false, stopHeld = false)
+        assertEquals("Idle - nothing playing", card.idleNotificationText())
+        assertEquals("Artist", card.metadataArtist("Artist"))
+    }
+
+    @Test
+    fun stopHoldSuppressesActivationOnFailureEvenWithAlwaysShowControls() {
+        playing()
+        assertTrue(card.onStopHeld())
+        assertFalse(card.mediaActive)
+
+        assertFalse(card.onPollFailure("timeout", alwaysOn = true, stopHeld = true))
+        assertFalse(card.mediaActive)
+
+        // A hold is not cleared by a failure; once released, Always show controls can activate.
+        assertTrue(card.onPollFailure("timeout", alwaysOn = true, stopHeld = false))
+        assertTrue(card.mediaActive)
+    }
+
+    @Test
+    fun alwaysShowControlsStaysActiveThroughAFailurePastTheTimeout() {
+        assertTrue(card.onPollFailure("timeout", alwaysOn = true, stopHeld = false))
+        now += 120_000L
+        assertFalse(card.onPollFailure("timeout", alwaysOn = true, stopHeld = false))
+        assertTrue(card.mediaActive)
     }
 }

@@ -11,10 +11,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** The media-session custom actions, handled one at a time in tap order. */
-enum class CustomAction { MUTE_TOGGLE, CYCLE_ROOM, LOCK_ROOM }
+enum class CustomAction { MUTE_TOGGLE, CYCLE_ROOM }
 
 /** Which piece of published state a custom action changed. */
-enum class ActionState { MUTE, ROOM, LOCK }
+enum class ActionState { MUTE, ROOM }
 
 /** Version of the room and mute state captured before a status request starts. */
 data class PollToken(val roomVersion: Long, val muteVersion: Long)
@@ -23,7 +23,6 @@ data class PollToken(val roomVersion: Long, val muteVersion: Long)
 interface CustomActionStore {
     suspend fun load(): AppSettings
     suspend fun setActiveRoom(room: Room)
-    suspend fun toggleRoomLock()
 }
 
 /**
@@ -55,9 +54,6 @@ class CustomActionCoordinator(
         private set
     @Volatile var activeRoomName = ""
         private set
-    @Volatile var roomLocked = false
-        private set
-
     private val actions = Channel<CustomAction>(Channel.UNLIMITED)
     private val stateMutex = Mutex()
     private var roomVersion = 0L
@@ -72,7 +68,6 @@ class CustomActionCoordinator(
                     when (action) {
                         CustomAction.MUTE_TOGGLE -> toggleMute()
                         CustomAction.CYCLE_ROOM -> cycleRoom()
-                        CustomAction.LOCK_ROOM -> toggleRoomLock()
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -190,13 +185,6 @@ class CustomActionCoordinator(
         }
         if (result.isFailure) notifyState(ActionState.ROOM)
         reportResult("set_active_room", result)
-    }
-
-    private suspend fun toggleRoomLock() {
-        store.toggleRoomLock()
-        val locked = store.load().roomLocked
-        stateMutex.withLock { roomLocked = locked }
-        notifyState(ActionState.LOCK)
     }
 
     private fun notifyState(state: ActionState) {

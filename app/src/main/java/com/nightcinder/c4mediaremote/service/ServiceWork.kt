@@ -4,6 +4,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -38,16 +40,22 @@ class ServiceWork(
 
     /**
      * Runs [block], turning ordinary failures into [Result.failure]. A
-     * [CancellationException] is rethrown so cancellation stops the caller.
+     * [CancellationException] is rethrown so cancellation stops the caller. After the
+     * block returns, the current coroutine is checked again: a request that fails with
+     * an IOException after the scope was cancelled is still surfaced as cancellation,
+     * not reported as a normal failure.
      */
-    suspend fun <T> catching(block: suspend () -> T): Result<T> =
-        try {
+    suspend fun <T> catching(block: suspend () -> T): Result<T> {
+        val result = try {
             Result.success(block())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
+        currentCoroutineContext().ensureActive()
+        return result
+    }
 
     /** Like [catching], for calls that already return a [Result]. */
     suspend fun <T> guarded(block: suspend () -> Result<T>): Result<T> =

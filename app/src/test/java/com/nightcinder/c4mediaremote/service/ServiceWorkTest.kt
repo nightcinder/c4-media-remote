@@ -15,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
 
 class ServiceWorkTest {
@@ -176,5 +177,68 @@ class ServiceWorkTest {
         work.destroy()
         assertTrue(work.isDestroyed())
         assertTrue(work.guarded { Result.success(Unit) }.isSuccess)
+    }
+
+    @Test
+    fun aRequestThatFailsWithIoExceptionAfterDestroySurfacesAsCancellation() = runBlocking {
+        aRequestCompletedAfterDestroySurfacesAsCancellation(failWithIo = true)
+    }
+
+    @Test
+    fun aRequestThatSucceedsAfterDestroySurfacesAsCancellation() = runBlocking {
+        aRequestCompletedAfterDestroySurfacesAsCancellation(failWithIo = false)
+    }
+
+    private suspend fun aRequestCompletedAfterDestroySurfacesAsCancellation(failWithIo: Boolean) {
+        for (useGuarded in listOf(false, true)) {
+            val scope = newScope()
+            val work = ServiceWork(scope)
+            val started = CompletableDeferred<Unit>()
+            var complete: (() -> Unit)? = null
+            var caught: Throwable? = null
+            val job = scope.launch {
+                try {
+                    if (useGuarded) {
+                        work.guarded {
+                            started.complete(Unit)
+                            suspendCoroutine { cont ->
+                                complete = {
+                                    if (failWithIo) {
+                                        cont.resumeWithException(IOException("socket closed"))
+                                    } else {
+                                        cont.resume(Result.success(Unit))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        work.catching {
+                            started.complete(Unit)
+                            suspendCoroutine { cont ->
+                                complete = {
+                                    if (failWithIo) {
+                                        cont.resumeWithException(IOException("socket closed"))
+                                    } else {
+                                        cont.resume(Unit)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    caught = e
+                } catch (e: Throwable) {
+                    caught = e
+                }
+            }
+            started.await()
+            work.destroy()
+            complete!!()
+            job.join()
+            assertTrue(
+                "guarded=$useGuarded failWithIo=$failWithIo: expected cancellation, got $caught",
+                caught is CancellationException,
+            )
+        }
     }
 }

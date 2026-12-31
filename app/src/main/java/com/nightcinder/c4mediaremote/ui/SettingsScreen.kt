@@ -67,6 +67,7 @@ fun SettingsScreen(
     var port by remember { mutableStateOf(AppSettings.DEFAULT_PORT.toString()) }
     var token by remember { mutableStateOf("") }
     var room by remember { mutableStateOf(Room.UPSTAIRS) }
+    var locked by remember { mutableStateOf(false) }
     var alwaysOn by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
@@ -81,15 +82,24 @@ fun SettingsScreen(
     val gate = remember { homeGate(context, repo::loadHomeNetwork) }
     val home by repo.homeNetwork.collectAsState(initial = null)
     var homeMessage by remember { mutableStateOf("") }
-    // The stored settings, for the pins and the live lock switch: those change outside Save.
+    // The stored settings, for the pins and for keeping room and lock in sync with
+    // changes made outside this screen (media actions, Trust, Remove).
     val stored by repo.settings.collectAsState(initial = null)
-    val locked = stored?.roomLocked ?: false
+
+    // An outside change replaces an unsaved flip so Save cannot write back a stale value.
+    LaunchedEffect(stored?.roomLocked) {
+        stored?.let { locked = it.roomLocked }
+    }
+    LaunchedEffect(stored?.activeRoom) {
+        stored?.let { room = it.activeRoom }
+    }
 
     LaunchedEffect(Unit) {
         val s = repo.settings.first()
         address = s.address
         port = s.port.toString()
         room = s.activeRoom
+        locked = s.roomLocked
         alwaysOn = s.alwaysShowControls
         token = repo.loadToken()
         alarmEnabled = s.alarmEnabled
@@ -167,9 +177,7 @@ fun SettingsScreen(
             Switch(
                 checked = locked,
                 enabled = loaded && stored != null,
-                onCheckedChange = { checked ->
-                    scope.launch { repo.setRoomLocked(checked) }
-                },
+                onCheckedChange = { locked = it },
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text("Lock room")
@@ -239,12 +247,12 @@ fun SettingsScreen(
                     val parsedAlarmPort = alarmPort.toIntOrNull()?.takeIf { it in 1..65535 }
                         ?: AppSettings.DEFAULT_ALARM_PORT
                     val alarmWasEnabled = repo.settings.first().alarmEnabled
-                    // Room lock is saved immediately by its switch, not by Save.
                     repo.save(
                         AppSettings(
                             address = address.trim(),
                             port = parsedPort,
                             activeRoom = room,
+                            roomLocked = locked,
                             alwaysShowControls = alwaysOn,
                             alarmEnabled = alarmEnabled,
                             alarmAddress = alarmAddress.trim(),

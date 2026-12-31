@@ -316,31 +316,12 @@ class CustomActionCoordinatorTest {
     }
 
     @Test
-    fun lockWaitsForInFlightCycleAndStopsTheNextCycle() = runBlocking {
-        val started = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<Result<Unit>>()
-        controller.onSetActiveRoom = {
-            started.complete(Unit)
-            release.await()
-        }
-        coordinator.submit(CustomAction.CYCLE_ROOM)
-        coordinator.submit(CustomAction.LOCK_ROOM)
-        coordinator.submit(CustomAction.CYCLE_ROOM)
-        withTimeout(5_000) { started.await() }
-        assertFalse(store.current.roomLocked)
-        release.complete(Result.success(Unit))
-
-        assertEquals("set_active_room", nextResult().first)
-        coordinator.submit(CustomAction.MUTE_TOGGLE)
-        assertEquals("mute", nextResult().first)
-        assertEquals(ActionState.ROOM, nextState())
-        assertEquals(ActionState.LOCK, nextState())
-        assertEquals(ActionState.MUTE, nextState())
-        assertTrue(store.current.roomLocked)
-        assertTrue(coordinator.roomLocked)
-        assertEquals("Downstairs", coordinator.activeRoomName)
-        assertEquals(Room.DOWNSTAIRS, store.current.activeRoom)
-        assertEquals(listOf("room:Downstairs", "mute"), controller.calls)
+    fun onlyNetworkActionsAreQueuedByTheCoordinator() {
+        assertEquals(
+            listOf(CustomAction.MUTE_TOGGLE, CustomAction.CYCLE_ROOM),
+            CustomAction.entries,
+        )
+        assertEquals(listOf(ActionState.MUTE, ActionState.ROOM), ActionState.entries)
     }
 
     private suspend fun nextResult(): Pair<String, Result<*>> =
@@ -356,10 +337,6 @@ class CustomActionCoordinatorTest {
 
         override suspend fun setActiveRoom(room: Room) {
             current = current.copy(activeRoom = room)
-        }
-
-        override suspend fun toggleRoomLock() {
-            current = current.copy(roomLocked = !current.roomLocked)
         }
     }
 

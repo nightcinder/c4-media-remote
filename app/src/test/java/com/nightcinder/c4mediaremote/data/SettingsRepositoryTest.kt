@@ -7,6 +7,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,15 +28,23 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun settingsSaveDoesNotRevertAMediaActionLockToggle() = repositoryTest { repo ->
+    fun settingsSaveWritesTheSyncedRoomLockAndActiveRoom() = repositoryTest { repo ->
         repo.setRoomLocked(true)
         repo.toggleRoomLock() // media action: locked -> unlocked
         assertFalse(repo.roomLocked.first())
 
-        // The settings screen's form snapshot may still say locked=true; Save must not write it.
-        repo.save(AppSettings(address = "192.168.1.2", roomLocked = true))
+        // The settings screen syncs its snapshot from the stored flow, so Save writes that value.
+        repo.save(
+            AppSettings(
+                address = "192.168.1.2",
+                roomLocked = true,
+                activeRoom = Room.DOWNSTAIRS,
+            ),
+        )
 
-        assertFalse("Save must not overwrite room lock", repo.settings.first().roomLocked)
+        val saved = repo.settings.first()
+        assertTrue("Save must write the synced room lock", saved.roomLocked)
+        assertEquals(Room.DOWNSTAIRS, saved.activeRoom)
     }
 
     @Test

@@ -120,15 +120,17 @@ class SettingsRepository private constructor(
     override val roomLocked: Flow<Boolean> = settings.map { it.roomLocked }
 
     /**
-     * Saves the settings edited on the settings screen. Room lock is intentionally not written
-     * here: [setRoomLocked] and [toggleRoomLock] are the only writers, so Save cannot overwrite
-     * a lock change made from the media controls with a stale screen snapshot.
+     * Saves the settings edited on the settings screen, including room lock and active room.
+     * The screen keeps both in sync with [settings] while it is open, so an outside change
+     * (for example a media-action lock toggle or room cycle) replaces an unsaved flip rather
+     * than being overwritten by a stale snapshot on Save.
      */
     suspend fun save(settings: AppSettings) {
         store.edit { p ->
             p[keyAddress] = settings.address
             p[keyPort] = settings.port
             p[keyRoom] = settings.activeRoom.name
+            p[keyLock] = settings.roomLocked
             p[keyAlwaysShow] = settings.alwaysShowControls
             p[keyAlarmEnabled] = settings.alarmEnabled
             p[keyAlarmAddress] = settings.alarmAddress

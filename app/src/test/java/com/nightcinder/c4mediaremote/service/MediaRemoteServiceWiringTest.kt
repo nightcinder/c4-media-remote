@@ -19,11 +19,30 @@ class MediaRemoteServiceWiringTest {
     }
 
     @Test
-    fun customActionsAreSubmittedToTheCoordinator() {
+    fun networkCustomActionsAreSubmittedToTheCoordinator() {
         assertTrue(serviceSource.contains("private lateinit var actions: CustomActionCoordinator"))
         assertTrue(serviceSource.contains("actions.submit(CustomAction.MUTE_TOGGLE)"))
         assertTrue(serviceSource.contains("actions.submit(CustomAction.CYCLE_ROOM)"))
-        assertTrue(serviceSource.contains("actions.submit(CustomAction.LOCK_ROOM)"))
+        assertFalse(serviceSource.contains("CustomAction.LOCK_ROOM"))
+    }
+
+    @Test
+    fun lockRoomRunsOutsideTheCoordinatorQueue() {
+        assertTrue(serviceSource.contains("ACTION_LOCK_ROOM -> toggleRoomLock()"))
+        assertTrue(serviceSource.contains("private fun toggleRoomLock()"))
+        assertTrue(serviceSource.contains("work.launch {"))
+        assertTrue(serviceSource.contains("roomLock.toggle()"))
+        assertTrue(serviceSource.contains("roomLock.observe { updatePlaybackState() }"))
+        assertFalse(serviceSource.contains("actions.submit(CustomAction.LOCK_ROOM)"))
+
+        val coordinator = File(
+            "src/main/java/com/nightcinder/c4mediaremote/service/CustomActionCoordinator.kt",
+        )
+        assertTrue("missing ${coordinator.absolutePath}", coordinator.isFile)
+        val coordinatorSource = coordinator.readText()
+        assertFalse(coordinatorSource.contains("LOCK_ROOM"))
+        assertFalse(coordinatorSource.contains("toggleRoomLock"))
+        assertFalse(coordinatorSource.contains("var roomLocked"))
     }
 
     @Test

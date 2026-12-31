@@ -29,9 +29,18 @@ class MediaPollWiringTest {
     @Test
     fun failedPollsRecordTheErrorWithoutApplyingAnIdlePollOrTouchingStopHold() {
         val failure = pollLoop.substringAfter("}.onFailure { e ->")
+            .substringBefore("}\n                )")
         assertTrue(
-            "failed poll must call card.onPollFailure(message)",
-            Regex("""card\.onPollFailure\(message\)""").containsMatchIn(failure),
+            "failed poll must call card.onPollFailure with alwaysOn and stopHeld",
+            Regex("""card\.onPollFailure\(""").containsMatchIn(failure),
+        )
+        assertTrue(
+            "failed poll must pass alwaysShowControls and Stop hold state",
+            failure.contains("alwaysOn = alwaysOn") && failure.contains("stopHeld = stopHold.isHeld"),
+        )
+        assertTrue(
+            "failed poll must refresh metadata with the error",
+            failure.contains("updateMetadata()"),
         )
         assertFalse(
             "failed poll must not apply a poll result",
@@ -41,6 +50,16 @@ class MediaPollWiringTest {
             "failed poll must not feed MediaStopHold",
             failure.contains("stopHold.onPoll("),
         )
+    }
+
+    @Test
+    fun idleNotificationAndMetadataCarryTheConnectionError() {
+        assertTrue(service.contains("setContentText(card.idleNotificationText())"))
+        assertTrue(service.contains("card.metadataArtist(npArtist ?: npApp ?: sourceName ?: \"Control4\")"))
+        assertTrue(service.contains("card.metadataArtist(sourceName ?: \"Control4\")"))
+        assertTrue(service.contains("card.errorSubtitle()?.let { return it }"))
+        assertTrue(service.contains("private val card = MediaCardState("))
+        assertTrue(service.contains("FAILURE_HIDE_AFTER_MS = MediaCardState.DEFAULT_FAILURE_HIDE_AFTER_MS"))
     }
 
     @Test
