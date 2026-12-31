@@ -71,14 +71,11 @@ class MediaRemoteService : Service() {
     @Volatile private var bridgeReportsVolume = false
     /** Volume ops queued or being sent; while non-zero, polled volume does not overwrite the local value. */
     private val pendingVolumeOps = AtomicInteger(0)
-    @Volatile private var connectionError: String? = null
     /** Last known play state; drives the MediaSession PlaybackState so the UI offers the right button. */
     @Volatile private var playing = true
-    /** true = ACTIVE (media card shown); false = IDLE (minimal notification, session hidden). Starts IDLE. */
-    @Volatile private var mediaActive = false
-    /** Consecutive status polls without now-playing data (debounce for the switch to IDLE). */
-    private var idleStreak = 0
-    /** Guards mediaActive together with the notification posted for it, so a late refresh cannot repost the media card. */
+    /** ACTIVE/IDLE state, idle streak and connection error. Guarded by [notificationLock]. */
+    private val card = MediaCardState(IDLE_POLLS_BEFORE_HIDE)
+    /** Guards the card together with the notification posted for it, so a late refresh cannot repost the media card. */
     private val notificationLock = Any()
     /** Keeps the card hidden after Stop while the wake light needs the service. Guarded by notificationLock. */
     private val stopHold = MediaStopHold(IDLE_POLLS_BEFORE_HIDE)
@@ -205,8 +202,7 @@ class MediaRemoteService : Service() {
                 START_NOT_STICKY
             }
             MediaStopHold.StopAction.HIDE_CARD -> {
-                idleStreak = 0
-                if (mediaActive) setMediaActive(false)
+                if (card.onStopHeld()) setMediaActive(false)
                 START_STICKY
             }
         }
@@ -326,7 +322,6 @@ class MediaRemoteService : Service() {
                 val alwaysOn = runCatching { settings.settings.first().alwaysShowControls }.getOrDefault(false)
                 val result = guarded { buildClient().status() }
                 result.onSuccess { status ->
-                    connectionError = null
                     activeRoomName = status.activeRoom
                     sourceName = status.source
                     npTitle = status.npTitle
@@ -349,16 +344,18 @@ class MediaRemoteService : Service() {
                     val hasNowPlaying = status.hasNowPlaying
                     synchronized(notificationLock) {
                         stopHold.onPoll(hasNowPlaying)
-                        onPollResult(hasNowPlaying = hasNowPlaying, alwaysOn = alwaysOn)
+                        applyPollResult(hasNowPlaying = hasNowPlaying, alwaysOn = alwaysOn)
                     }
                     updateMetadata()
                 }.onFailure { e ->
-                    connectionError = e.message ?: e.javaClass.simpleName
+                    val message = e.message ?: e.javaClass.simpleName
                     Log.w(TAG, "status poll failed: ${e.javaClass.simpleName}")
-                    onPollResult(hasNowPlaying = false, alwaysOn = alwaysOn)
+                    // A failed poll says nothing about playback: keep the card state and streak,
+                    // then refresh so an active card shows the connection or certificate error.
+                    synchronized(notificationLock) { card.onPollFailure(message) }
                 }
                 refreshNotification()
-                val interval = if (mediaActive) STATUS_POLL_INTERVAL_MS else IDLE_POLL_INTERVAL_MS
+                val interval = if (card.mediaActive) STATUS_POLL_INTERVAL_MS else IDLE_POLL_INTERVAL_MS
                 withTimeoutOrNull(interval) { pollNow.receive() }
             }
         }
@@ -370,31 +367,26 @@ class MediaRemoteService : Service() {
     }.getOrDefault(false)
 
     /** No bridge to talk to: only the idle notification, and no connection error. */
-    private fun showNoBridge() {
-        connectionError = null
-        idleStreak = 0
-        if (mediaActive) setMediaActive(false)
+    private fun showNoBridge() = synchronized(notificationLock) {
+        if (card.showNoBridge()) setMediaActive(false)
     }
 
     /**
-     * Applies one poll result to the ACTIVE/IDLE state. Switching to ACTIVE is immediate;
-     * switching to IDLE happens only after IDLE_POLLS_BEFORE_HIDE consecutive idle polls.
+     * Applies one answered status poll to the ACTIVE/IDLE state. Switching to ACTIVE is
+     * immediate; switching to IDLE happens only after IDLE_POLLS_BEFORE_HIDE consecutive
+     * idle polls. Failed polls never call this (see [MediaCardState.onPollFailure]).
      */
-    private fun onPollResult(hasNowPlaying: Boolean, alwaysOn: Boolean) = synchronized(notificationLock) {
-        val wantActive = if (stopHold.isHeld) {
-            false
-        } else if (alwaysOn || hasNowPlaying) {
-            idleStreak = 0
-            true
-        } else {
-            idleStreak++
-            mediaActive && idleStreak < IDLE_POLLS_BEFORE_HIDE
-        }
-        if (wantActive != mediaActive) setMediaActive(wantActive)
+    private fun applyPollResult(hasNowPlaying: Boolean, alwaysOn: Boolean) = synchronized(notificationLock) {
+        val changed = card.onPollSuccess(
+            hasNowPlaying = hasNowPlaying,
+            alwaysOn = alwaysOn,
+            stopHeld = stopHold.isHeld,
+        )
+        if (changed) setMediaActive(card.mediaActive)
     }
 
     private fun setMediaActive(active: Boolean) = synchronized(notificationLock) {
-        mediaActive = active
+        card.setActive(active)
         session.isActive = active
         Log.i(TAG, if (active) "state: ACTIVE" else "state: IDLE")
         try {
@@ -413,7 +405,7 @@ class MediaRemoteService : Service() {
     private fun promoteToForeground() = synchronized(notificationLock) {
         ServiceCompat.startForeground(
             this,
-            if (mediaActive) MEDIA_NOTIFICATION_ID else IDLE_NOTIFICATION_ID,
+            if (card.mediaActive) MEDIA_NOTIFICATION_ID else IDLE_NOTIFICATION_ID,
             buildNotification(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
         )
@@ -425,11 +417,13 @@ class MediaRemoteService : Service() {
     }
 
     private fun report(name: String, result: Result<*>) {
-        result.onSuccess { connectionError = null }
-            .onFailure { e ->
-                connectionError = e.message ?: e.javaClass.simpleName
-                Log.w(TAG, "$name failed: ${e.javaClass.simpleName}")
-            }
+        result.onSuccess {
+            synchronized(notificationLock) { card.onCommandSuccess() }
+        }.onFailure { e ->
+            val message = e.message ?: e.javaClass.simpleName
+            Log.w(TAG, "$name failed: ${e.javaClass.simpleName}")
+            synchronized(notificationLock) { card.onCommandFailure(message) }
+        }
         refreshNotification()
     }
 
@@ -453,7 +447,7 @@ class MediaRemoteService : Service() {
     }
 
     private fun subtitle(): String {
-        connectionError?.let { return "Controller unreachable: $it" }
+        card.connectionError?.let { return "Controller unreachable: $it" }
         if (powerOn == false) return "Room off"
         if (activeRoomName.isBlank()) return "Connected"
         val base = if (npTitle != null) {
@@ -487,7 +481,7 @@ class MediaRemoteService : Service() {
 
     /** Updates the media card. The idle notification never changes, so there is nothing to refresh while IDLE. */
     private fun refreshNotification() = synchronized(notificationLock) {
-        if (mediaActive) notificationManager.notify(MEDIA_NOTIFICATION_ID, buildNotification())
+        if (card.mediaActive) notificationManager.notify(MEDIA_NOTIFICATION_ID, buildNotification())
     }
 
     /**
@@ -543,7 +537,7 @@ class MediaRemoteService : Service() {
             .build()
 
     private fun buildNotification(): Notification =
-        if (mediaActive) buildMediaNotification() else buildIdleNotification()
+        if (card.mediaActive) buildMediaNotification() else buildIdleNotification()
 
     /** Minimal, silent, secret-visibility notification used while IDLE. Has no actions. */
     private fun buildIdleNotification(): Notification {

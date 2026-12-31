@@ -25,8 +25,11 @@ The app can also send the phone's next alarm to a wake light server. See
   notification stays.
 - Copies volume, mute, power, source and now-playing data (title, artist, app, play
   state) into the media card.
-- Hides the media card after 3 idle polls when nothing plays. A small silent
-  notification stays (you can turn off its "Media remote idle" category). Turn on **Always show controls** to keep the card visible.
+- Hides the media card after 3 idle polls when nothing plays. A failed status poll is
+  not an idle poll: the card keeps its current active or idle state, and an active card
+  shows the connection or certificate error until a poll succeeds. A small silent
+  notification stays (you can turn off its "Media remote idle" category). Turn on
+  **Always show controls** to keep the card visible.
 - The phone marks a paused media control inactive after 10 minutes (Android SystemUI
   `PAUSED_MEDIA_TIMEOUT`), which hides it from the lock screen and collapsed quick
   settings. With Media resumption on, the expanded quick settings carousel can still
