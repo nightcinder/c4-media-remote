@@ -391,15 +391,16 @@ class PublicDataTests(unittest.TestCase):
 
     def test_token_in_a_file_name_is_not_printed(self):
         token = "ghp_" + "a" * 30
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, token)
-            with open(path, "w") as fh:
-                fh.write("host 192.168." + "1.20\n")
-            for argv, status in (([path], 1), ([os.path.join(path, "missing")], 2)):
-                with self.subTest(status=status):
-                    rc, output = self.run_main(argv)
-                    self.assertEqual(rc, status)
-                    self.assertNotIn(token, output)
+        for name in (token, "key%20" + token, "key%3D" + token, "x\\n" + token, "ghp%5F" + "a" * 30):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, name)
+                with open(path, "w") as fh:
+                    fh.write("host 192.168." + "1.20\n")
+                for argv, status in (([path], 1), ([os.path.join(path, "missing")], 2)):
+                    with self.subTest(name=name, status=status):
+                        rc, output = self.run_main(argv)
+                        self.assertEqual(rc, status)
+                        self.assertNotIn("a" * 30, output)
 
     def test_paths_after_flags_and_second_names_fail(self):
         cases = (

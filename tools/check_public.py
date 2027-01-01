@@ -253,8 +253,12 @@ def scan_paths(paths):
 
 
 def _redact(text):
-    """Cut tokens short: the log is public and outlives the file."""
-    return TOKEN.sub(lambda m: m.group(0)[:8] + "...", text)
+    """Cut tokens short: the log is public and outlives the file.
+
+    An encoded token is shown decoded, from the most decoded view that holds one, and cut.
+    """
+    holding = [view for view in views(text) if TOKEN.search(view)]
+    return TOKEN.sub(lambda m: m.group(0)[:8] + "...", holding[-1]) if holding else text
 
 
 def main(argv=None):
