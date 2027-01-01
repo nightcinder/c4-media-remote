@@ -21,3 +21,10 @@ updates:
       gradle:
         patterns:
           - "*"
+    # CodeQL 2.27.7 only supports Kotlin versions below 2.4.30.
+    # Remove this once CodeQL supports Kotlin 2.5+.
+    ignore:
+      - dependency-name: "org.jetbrains.kotlin.*"
+        versions: [">=2.4.30"]
+      - dependency-name: "org.jetbrains.kotlin:*"
+        versions: [">=2.4.30"]
