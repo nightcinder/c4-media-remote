@@ -1,4 +1,4 @@
-# Unit tests for the Android app. This repo is public, so it runs on GitHub's runners,
+# Unit tests, lint and a debug build of the Android app. This repo is public, so it runs on GitHub's runners,
 # never on a self-hosted one. The log is public.
 name: CI
 
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   test:
-    name: Unit tests
+    name: Tests, lint and build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -35,5 +35,5 @@ jobs:
           cache-disabled: ${{ runner.environment != 'github-hosted' }}
       # The ubuntu-24.04 runner image ships the Android SDK (API 35) that compileSdk needs.
       # The pinning tests also need openssl, which the image has.
-      - name: Run unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Run unit tests, lint and build
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug

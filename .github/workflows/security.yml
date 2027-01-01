@@ -1,0 +1,65 @@
+# The scans GitHub does not do itself, in one job. Secret scanning and push protection are on in
+# the repo settings, but they only know provider token formats; betterleaks also finds generic
+# tokens and passwords. The job is named `betterleaks` as in the other repos.
+name: security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  betterleaks:
+    name: betterleaks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Private IPv4 addresses, personal home paths and tokens in the tracked files.
+      - name: Public content check
+        run: |
+          python3 tools/test_check_public.py
+          python3 tools/check_public.py
+      - name: Install betterleaks
+        if: ${{ !cancelled() }}
+        env:
+          BETTERLEAKS_VERSION: '2.0.3'
+          # sha256 of betterleaks_2.0.3_linux_x64.tar.gz from the release checksums.txt
+          BETTERLEAKS_SHA256: 08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac
+        run: |
+          set -euo pipefail
+          archive="betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/$archive"
+          echo "${BETTERLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/betterleaks"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/betterleaks" betterleaks
+      - name: Scan for secrets
+        if: ${{ !cancelled() }}
+        # A pull request scans its own commits. A push scans HEAD's whole history, so a
+        # cancelled earlier run cannot leave commits unscanned. Do not add -v: in
+        # betterleaks 2 it sends findings to their providers.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          revision="HEAD"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            revision="${PR_BASE_SHA}..HEAD"
+          fi
+          echo "scanning commits: $revision"
+          "$RUNNER_TEMP/betterleaks/betterleaks" git . -c .betterleaks.toml --no-banner --redact \
+            --revision="$revision"

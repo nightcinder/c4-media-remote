@@ -304,8 +304,9 @@ Wake light is not affected. Keep it false for real use.
   check, room-lock settings, certificate pinning against local TLS servers, custom
   action serialization and stale-poll handling (`./gradlew testDebugUnitTest`; the
   pinning tests also need `openssl`). There are no device tests. CI
-  (`.github/workflows/ci.yml`) runs the unit tests on every pull request and push to
-  main.
+  (`.github/workflows/ci.yml`) runs the unit tests, Android lint and a debug build on
+  every pull request and push to main. `.github/workflows/security.yml` checks for
+  secrets and private data (`python3 tools/check_public.py`).
 - Cleartext HTTP is still allowed for all hosts in `network_security_config.xml`,
   because a server without a pin uses it. The controller address is a user-entered
   local IP, and the network security config cannot match IP ranges. The bridge driver
