@@ -362,6 +362,9 @@ class PublicDataTests(unittest.TestCase):
             "/var/" + "root/x",
             "C:\\" + "Users\\User Smith",
             "C:\\" + "Users\\User Smith\\x",
+            "C:" + "\\" * 2 + "Users" + "\\" * 2 + "User Smith",
+            "file:///C:/" + "Users/User%20Smith/x",
+            "/mnt/c/" + "Users/User Smith",
             "https://h/?path=/" + "home/alice",
             "see /" + "home/john.smith.",
         )
@@ -378,6 +381,11 @@ class PublicDataTests(unittest.TestCase):
             "ui/" + "home/HomeScreen.kt",
             "https://developer.android.com/" + "home/index",
             "https://example.com/my-api/" + "Users/alice",
+            "saved under /" + "home/user\\nDone",
+            "C:\\" + "Users\\Public\\nDone",
+            "C:" + "\\" * 2 + "Users" + "\\" * 2 + "Public\\tDone",
+            "/c/" + "Users/Public\\nDone",
+            "ls /" + "home/user README.md",
         )
         for sample in cases:
             with self.subTest(sample=sample):

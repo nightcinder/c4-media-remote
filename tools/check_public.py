@@ -95,12 +95,13 @@ def _whole(found):
 
 
 def views(line):
-    """The line as written, decoded, and with written line breaks and tabs as spaces.
+    """The line as written, decoded, and with written line breaks and tabs as tabs.
 
     The last one frees a value that follows a written "\\n"; the one before keeps names such as "\\tom".
+    A tab, not a space, so that the word after a written "\\n" is not read as a second name.
     """
     plain = re.sub(r"\\+", r"\\", urllib.parse.unquote(line)).replace("\\:", ":").replace("\\/", "/")
-    return dict.fromkeys((line, plain, re.sub(r"\\[nrt]", " ", plain)))
+    return dict.fromkeys((line, plain, re.sub(r"\\[nrt]", "\t", plain)))
 
 
 def _is_cidr_network(line, match):
@@ -134,11 +135,12 @@ def scan_text(text):
             yield lineno, kind, match
 
 
-def _allowed(match):
+def _allowed(match, windows=False):
     # A sentence's period or dash is not a part of the name.
     if match.group(1).rstrip(".-").lower() not in ALLOWED_USERS:
         return False
-    return not SECOND_NAME.match(match.string, match.end())
+    # Only Windows names commonly hold a space; after a Linux path the next word is an argument.
+    return not (windows and SECOND_NAME.match(match.string, match.end()))
 
 
 def _scan_line(line):
@@ -160,12 +162,14 @@ def _scan_line(line):
     win_spans = []
     for m in WINDOWS_HOME.finditer(line):
         win_spans.append(m.span())
+        if not _allowed(m, windows=True):
+            yield "personal Windows home path", m.group(0)
+    for m in POSIX_DRIVE_HOME.finditer(line):
+        if not _allowed(m, windows=True):
+            yield "personal Windows home path", m.group(0)
+    for m in WSL_UNC_HOME.finditer(line):
         if not _allowed(m):
             yield "personal Windows home path", m.group(0)
-    for pattern in (POSIX_DRIVE_HOME, WSL_UNC_HOME):
-        for m in pattern.finditer(line):
-            if not _allowed(m):
-                yield "personal Windows home path", m.group(0)
     for m in SLUG_HOME.finditer(line):
         if not _allowed(m):
             yield "personal home path", m.group(0)
