@@ -20,6 +20,10 @@ class CiWorkflowTest {
         val lines = listOf(
             """python3 tools/check_public\.py""",
             """"\${'$'}RUNNER_TEMP/betterleaks" git \. .*""",
+            // Without these a secret added while resolving a merge is missed.
+            """--include=merges,commit-messages \\""",
+            // The write token must stay on main.
+            """if: github\.event_name == 'push' && github\.ref == 'refs/heads/main'""",
             """uses: gradle/actions/dependency-submission@[0-9a-f]{40}.*""",
         )
         for (line in lines) {

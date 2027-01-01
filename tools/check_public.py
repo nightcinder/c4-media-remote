@@ -7,11 +7,13 @@ Usage:
 Fails on private addresses (RFC 1918, CGNAT 100.64/10, link-local 169.254/16 and IPv6 unique local
 fc00::/7), personal home paths and credential-looking strings. The RFC 5737 documentation ranges, loopback
 and CIDR network ranges pass. UTF-8 and UTF-16 text is read, and of a symlink the target it names. The exit
-status is 1 on any finding and 2 when git fails or a file cannot be read.
+status is 1 on any finding and 2 when git fails or a file cannot be read. File names are checked for
+addresses and tokens.
 
-Not read: files with a binary suffix, file names, submodules, UTF-32 and double percent-encoding. Passed:
-IPv6 link-local (fe80::/10), /home/ in a web address or before a source file name, and any other path from
-the root that is glued to a word. Commit history is left to betterleaks, which looks for secrets only.
+Not read: the content of files with a binary suffix, submodules, UTF-32 and double percent-encoding. Passed:
+home paths in file names, IPv6 link-local (fe80::/10), /home/ in a web address or in a relative path to a
+source file, and any other path from the root that is glued to a word. Commit history is left to betterleaks,
+which looks for secrets only.
 """
 import argparse
 import ipaddress
@@ -33,8 +35,12 @@ PRIVATE_IP = re.compile(
 )
 # Only a candidate: scan_text keeps what parses as an address.
 PRIVATE_IP6 = re.compile(r"(?<![0-9A-Za-z])f[cd][0-9a-f]{2}:[0-9a-f:]+", re.IGNORECASE)
-# Whole hex groups right before a candidate: it is the tail of a longer address, not a "label:".
-IP6_HEAD = re.compile(r"(?<![0-9A-Za-z])(?:[0-9A-Fa-f]{0,4}:)+$")
+# Whole hex groups right before a candidate. It is the tail of a longer address only if they start
+# as a public, link-local or multicast address does, or with "::". Else they are a label ("db:").
+IP6_HEAD = re.compile(
+    r"(?<![0-9A-Za-z])(?:(?:[23][0-9a-f]{3}|fe[89ab][0-9a-f]|ff[0-9a-f]{2}):(?:[0-9a-f]{0,4}:)*|::(?:[0-9a-f]{0,4}:)*)$",
+    re.IGNORECASE,
+)
 CIDR_SUFFIX = re.compile(r"/(\d{1,3})(?![0-9A-Za-z_/-]|\.[0-9A-Za-z])")
 DOC_IP_PREFIXES = ("192.0.2.", "198.51.100.", "203.0.113.", "127.", "0.0.0.0")
 # Every pattern sees the line as written and decoded (views()), so they only spell the plain forms.
@@ -53,9 +59,11 @@ POSIX_DRIVE_HOME = re.compile(
 UNIX_HOME = re.compile(
     r"(?:/home|(?:/System/Volumes/Data|/Volumes/[^/\\\"'\n]+|" + FROM_ROOT + r")/Users)/(\w[\w.-]*)"
 )
-# /home/ inside a web address, or before a source file (ui/home/HomeScreen.kt), is not a home folder.
+# /home/ inside a web address, or inside a relative path to a source file
+# (ui/home/components/Card.kt), is not a home folder.
 WEB_ADDRESS = re.compile(r"https?://[^\s\"'<>?#=]*$", re.IGNORECASE)
-SOURCE_FILE = re.compile(r"\.(?:kt|kts|java|xml|py|md|js|ts|tsx|jsx|html|css|png|svg)\.?$", re.IGNORECASE)
+RELATIVE_PATH = re.compile(r"(?<![\w./~$}\\-])(?:\.{1,2}/)*\w[\w.-]*(?:/[\w.-]+)*$")
+SOURCE_REST = re.compile(r"[\w./-]*\.(?:kt|kts|java|xml|py|md|js|ts|tsx|jsx|html|css|png|svg|webp)(?![\w/-])")
 WSL_UNC_HOME = re.compile(r"\\wsl(?:\.localhost|\$)\\[^\\]+\\home\\(\w[\w.-]*)", re.IGNORECASE)
 # A home folder flattened into one directory name, as agent transcript folders are.
 SLUG_HOME = re.compile(r"(?:\b[A-Za-z]--Users|(?<![\w-])-(?:home|Users))-(\w+)")
@@ -176,10 +184,12 @@ def _scan_line(line):
     for m in UNIX_HOME.finditer(line):
         if any(ws <= m.start() and m.end() <= we for ws, we in win_spans) or _allowed(m):
             continue
-        if m.group(0).startswith("/home/") and (
-            SOURCE_FILE.search(m.group(1)) or WEB_ADDRESS.search(line[:m.start()])
-        ):
-            continue
+        if m.group(0).startswith("/home/"):
+            before = line[:m.start()]
+            if WEB_ADDRESS.search(before):
+                continue
+            if RELATIVE_PATH.search(before) and SOURCE_REST.match(line, m.start(1)):
+                continue
         yield "personal home path", m.group(0)
     for m in ROOT_HOME.finditer(line):
         # Skip XML/HTML closing tags like </root>.
@@ -222,6 +232,12 @@ def scan_paths(paths):
     """Return the findings in the files. Raise OSError for a path that cannot be read."""
     findings = []
     for path in paths:
+        # A file's name is published too. Line 0 stands for the name.
+        findings.extend(
+            (path, 0, kind, text)
+            for _, kind, text in scan_text(path)
+            if kind.endswith("address") or kind.startswith("credential")
+        )
         if os.path.islink(path):
             # Git stores the target's name, so that is what gets published.
             data = os.fsencode(os.readlink(path))

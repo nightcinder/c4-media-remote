@@ -77,7 +77,7 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          "$RUNNER_TEMP/betterleaks" git . --no-banner --redact \
+          "$RUNNER_TEMP/betterleaks" git . -c .betterleaks.toml --no-banner --redact \
             --include=merges,commit-messages \
             --revision="${PR_BASE_SHA:+$PR_BASE_SHA..}HEAD"
 

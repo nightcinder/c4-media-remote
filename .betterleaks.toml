@@ -1,0 +1,5 @@
+# CI and the agents' pre-push scan read this file. It keeps betterleaks' own rules.
+title = "c4-media-remote betterleaks configuration"
+
+[extend]
+useDefault = true
