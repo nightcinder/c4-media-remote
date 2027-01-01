@@ -15,6 +15,19 @@ class CiWorkflowTest {
     }
 
     @Test
+    fun ciRunsTheScansAndSubmitsDependencies() {
+        // Each pattern starts at the line's indent, so that a commented-out line fails.
+        val lines = listOf(
+            """python3 tools/check_public\.py""",
+            """"\${'$'}RUNNER_TEMP/betterleaks" git \. .*""",
+            """uses: gradle/actions/dependency-submission@[0-9a-f]{40}.*""",
+        )
+        for (line in lines) {
+            assertTrue("missing in ci.yml: $line", Regex("""\n\s*(?:- )?$line\r?\n""").containsMatchIn(workflow))
+        }
+    }
+
+    @Test
     fun ciRunsUnitTestsOnPullRequestsAndMain() {
         assertTrue("no pull_request trigger", workflow.contains("\n  pull_request:"))
         assertTrue(

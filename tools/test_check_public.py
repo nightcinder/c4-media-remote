@@ -329,6 +329,67 @@ class PublicDataTests(unittest.TestCase):
             with self.subTest(sample=sample):
                 self.assertEqual(kinds(sample), ["personal home path"])
 
+    def test_encoded_escaped_and_labelled_values_fail(self):
+        ip4 = "192.168." + "1.20"
+        ula = "fd12:" + "3456:789a::1"
+        token = "ghp_" + "a" * 30
+        cases = (
+            "http%3A%2F%2F" + ip4,
+            "q=%20" + ip4,
+            "log:\\n" + ip4,
+            "a\\t" + ip4,
+            "addr:" + ula,
+            "node:" + ula,
+            "host=%5B" + ula,
+            "x\\n" + ula,
+            "token%3D" + token,
+            "x\\n" + token,
+            "key_" + token,
+            token + "_old",
+        )
+        for sample in cases:
+            with self.subTest(sample=sample):
+                self.assertEqual(len(kinds(sample)), 1)
+        # The tail of a public address is not a private one.
+        self.assertEqual(kinds("2001:db8:fd00::1 and ::fd00:1"), [])
+
+    def test_paths_after_flags_and_second_names_fail(self):
+        cases = (
+            "-I/" + "Users/alice/include",
+            "-L/" + "Users/alice/lib",
+            "-I/" + "root/include",
+            "file://localhost/" + "Users/alice",
+            "/var/" + "root/x",
+            "C:\\" + "Users\\User Smith",
+            "C:\\" + "Users\\User Smith\\x",
+            "https://h/?path=/" + "home/alice",
+            "see /" + "home/john.smith.",
+        )
+        for sample in cases:
+            with self.subTest(sample=sample):
+                self.assertEqual(len(kinds(sample)), 1)
+
+    def test_harmless_text_passes(self):
+        cases = (
+            "under /" + "home/user.",
+            "in /" + "home/runner.",
+            "C:\\" + "Users\\Public.",
+            "see C:\\" + "Users\\Public for it",
+            "ui/" + "home/HomeScreen.kt",
+            "https://developer.android.com/" + "home/index",
+            "https://example.com/my-api/" + "Users/alice",
+        )
+        for sample in cases:
+            with self.subTest(sample=sample):
+                self.assertEqual(kinds(sample), [])
+
+    def test_submodule_is_left_out(self):
+        listed = subprocess.CompletedProcess(
+            [], 0, stdout=b"160000 abc 0\tvendor/lib\x00100644 def 0\ta.txt\x00", stderr=b""
+        )
+        with mock.patch.object(check_public.subprocess, "run", return_value=listed):
+            self.assertEqual(check_public.git_files(), ["a.txt"])
+
     def run_main(self, argv):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
