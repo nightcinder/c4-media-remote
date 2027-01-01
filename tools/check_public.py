@@ -11,7 +11,7 @@ status is 1 on any finding and 2 when git fails or a file cannot be read. File n
 addresses and tokens.
 
 Not read: the content of files with a binary suffix, submodules, UTF-32 and double percent-encoding. Passed:
-home paths in file names, IPv6 link-local (fe80::/10), /home/ in a web address or in a relative path to a
+home paths in file names, IPv6 link-local (fe80::/10), /home/ in a web address or in ui/home/ before a
 source file, and any other path from the root that is glued to a word. Commit history is left to betterleaks,
 which looks for secrets only.
 """
@@ -59,10 +59,10 @@ POSIX_DRIVE_HOME = re.compile(
 UNIX_HOME = re.compile(
     r"(?:/home|(?:/System/Volumes/Data|/Volumes/[^/\\\"'\n]+|" + FROM_ROOT + r")/Users)/(\w[\w.-]*)"
 )
-# /home/ inside a web address, or inside a relative path to a source file
-# (ui/home/components/Card.kt), is not a home folder.
+# /home/ inside a web address is not a home folder, nor is the app's own ui/home/ source folder before a
+# source file (ui/home/components/Card.kt). Nothing else about a path tells the two apart reliably.
 WEB_ADDRESS = re.compile(r"https?://[^\s\"'<>?#=]*$", re.IGNORECASE)
-RELATIVE_PATH = re.compile(r"(?<![\w./~$}\\-])(?:\.{1,2}/)*\w[\w.-]*(?:/[\w.-]+)*$")
+SOURCE_FOLDER = re.compile(r"(?<![\w-])ui$")
 SOURCE_REST = re.compile(r"[\w./-]*\.(?:kt|kts|java|xml|py|md|js|ts|tsx|jsx|html|css|png|svg|webp)(?![\w/-])")
 WSL_UNC_HOME = re.compile(r"\\wsl(?:\.localhost|\$)\\[^\\]+\\home\\(\w[\w.-]*)", re.IGNORECASE)
 # A home folder flattened into one directory name, as agent transcript folders are.
@@ -163,7 +163,9 @@ def _scan_line(line):
         if ip.endswith(":") and not ip.endswith("::"):
             ip = ip[:-1]
         head = IP6_HEAD.search(line[:m.start()])
-        if head and _is_ip6(head.group(0) + ip):
+        # ":2048:" is a line number, as grep writes it, although an address could start so.
+        numbered = head and head.group(0)[:-1].isdigit() and line[: head.start()].endswith(":")
+        if head and not numbered and _is_ip6(head.group(0) + ip):
             continue
         if _is_ip6(ip) and not _is_cidr_network(line, m):
             yield "private IPv6 address", ip
@@ -188,7 +190,7 @@ def _scan_line(line):
             before = line[:m.start()]
             if WEB_ADDRESS.search(before):
                 continue
-            if RELATIVE_PATH.search(before) and SOURCE_REST.match(line, m.start(1)):
+            if SOURCE_FOLDER.search(before) and SOURCE_REST.match(line, m.start(1)):
                 continue
         yield "personal home path", m.group(0)
     for m in ROOT_HOME.finditer(line):
@@ -250,6 +252,11 @@ def scan_paths(paths):
     return findings
 
 
+def _redact(text):
+    """Cut tokens short: the log is public and outlives the file."""
+    return TOKEN.sub(lambda m: m.group(0)[:8] + "...", text)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Reject private data in this public repository.")
     ap.add_argument("paths", nargs="*", help="files to scan (default: every git-tracked file)")
@@ -265,10 +272,10 @@ def main(argv=None):
     try:
         findings = scan_paths(paths)
     except OSError as exc:
-        print(f"ERROR: cannot read: {exc}", file=sys.stderr)
+        print(f"ERROR: cannot read: {_redact(str(exc))}", file=sys.stderr)
         return 2
     for path, lineno, kind, text in findings:
-        print(f"FAIL {path}:{lineno} [S001] {kind}: {text}")
+        print(f"FAIL {_redact(path)}:{lineno} [S001] {kind}: {_redact(text)}")
     print(f"{len(findings)} finding(s) in {len(paths)} file(s)")
     return 1 if findings else 0
 

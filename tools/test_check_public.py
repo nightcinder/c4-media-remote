@@ -355,14 +355,15 @@ class PublicDataTests(unittest.TestCase):
 
     def test_hex_labels_do_not_hide_an_address(self):
         ula = "fd12:" + "3456::1"
-        for label in ("db:", "cafe:", "Main.kt:12:", "(x):12:", "dead:beef:"):
+        for label in ("db:", "cafe:", "Main.kt:12:", "Main.kt:2048:", "(x):12:", "dead:beef:"):
             with self.subTest(label=label):
                 self.assertEqual(kinds(label + ula), ["private IPv6 address"])
         self.assertEqual(kinds("fe80::fd12:1 and 2001:db8::fd00:1"), [])
 
     def test_relative_source_paths_pass_but_home_folders_do_not(self):
         home = "home/"
-        for sample in ("ui/" + home + "components/Card.kt", "see ../res/" + home + "icon.webp."):
+        for prefix in ("", "see ../", ".../", "$ROOT/app/"):
+            sample = prefix + "ui/" + home + "components/Card.kt."
             with self.subTest(sample=sample):
                 self.assertEqual(kinds(sample), [])
         cases = (
@@ -372,6 +373,9 @@ class PublicDataTests(unittest.TestCase):
             "host:/" + home + "alice/x.py",
             "${ROOT}/" + home + "alice/x.py",
             "ui/" + home + "alice/notes.txt",
+            "/mnt/Old Laptop/" + home + "alice/notes.md",
+            "/srv/me@box/" + home + "alice/x.py",
+            "/srv/a+b/" + home + "alice/x.py",
         )
         for sample in cases:
             with self.subTest(sample=sample):
@@ -384,6 +388,18 @@ class PublicDataTests(unittest.TestCase):
                 fh.write("fine\n")
             found = [(line, kind) for _, line, kind, _ in check_public.scan_paths([path])]
             self.assertEqual(found, [(0, "private IPv4 address")])
+
+    def test_token_in_a_file_name_is_not_printed(self):
+        token = "ghp_" + "a" * 30
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, token)
+            with open(path, "w") as fh:
+                fh.write("host 192.168." + "1.20\n")
+            for argv, status in (([path], 1), ([os.path.join(path, "missing")], 2)):
+                with self.subTest(status=status):
+                    rc, output = self.run_main(argv)
+                    self.assertEqual(rc, status)
+                    self.assertNotIn(token, output)
 
     def test_paths_after_flags_and_second_names_fail(self):
         cases = (
