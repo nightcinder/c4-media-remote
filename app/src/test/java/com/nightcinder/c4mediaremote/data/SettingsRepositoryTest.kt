@@ -36,7 +36,7 @@ class SettingsRepositoryTest {
         // The settings screen syncs its snapshot from the stored flow, so Save writes that value.
         repo.save(
             AppSettings(
-                address = "192.168.1.2",
+                address = "192.0.2.2",
                 roomLocked = true,
                 activeRoom = Room.DOWNSTAIRS,
             ),

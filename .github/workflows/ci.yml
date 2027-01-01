@@ -1,5 +1,5 @@
-# Unit tests for the Android app. This repo is public, so it runs on GitHub's runners,
-# never on a self-hosted one. The log is public.
+# Unit tests, lint, a debug build and the public-repo scans. This repo is public, so it runs on
+# GitHub's runners, never on a self-hosted one. The log is public.
 name: CI
 
 on:
@@ -10,9 +10,11 @@ on:
 permissions:
   contents: read
 
+# A newer run of a pull request cancels the older one. A push to main does not cancel an earlier
+# run, but a newer one may take the place of a dependency submission that is still waiting.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -35,5 +37,72 @@ jobs:
           cache-disabled: ${{ runner.environment != 'github-hosted' }}
       # The ubuntu-24.04 runner image ships the Android SDK (API 35) that compileSdk needs.
       # The pinning tests also need openssl, which the image has.
-      - name: Run unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Run unit tests, lint and build
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+
+  # GitHub's own secret scanning knows provider token formats only. betterleaks also finds generic
+  # tokens and passwords, and check_public.py finds private addresses and home paths.
+  betterleaks:
+    name: betterleaks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Public content check
+        run: |
+          python3 -m unittest tools/test_check_public.py
+          python3 tools/check_public.py
+      - name: Install betterleaks
+        if: ${{ !cancelled() }}
+        env:
+          BETTERLEAKS_VERSION: '2.0.3'
+          # sha256 of betterleaks_2.0.3_linux_x64.tar.gz from the release checksums.txt
+          BETTERLEAKS_SHA256: 08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac
+        run: |
+          set -euo pipefail
+          archive="betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/$archive"
+          echo "${BETTERLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" betterleaks
+      # A pull request scans its own commits. A push to main scans the whole history. Merge patches
+      # and commit messages are left out unless asked for. Do not add -v: in betterleaks 2 it
+      # sends findings to their providers.
+      - name: Scan for secrets
+        if: ${{ !cancelled() }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          "$RUNNER_TEMP/betterleaks" git . -c .betterleaks.toml --no-banner --redact \
+            --include=merges,commit-messages \
+            --revision="${PR_BASE_SHA:+$PR_BASE_SHA..}HEAD"
+
+  # GitHub does not read Gradle files, so Dependabot alerts need the resolved libraries sent to it.
+  # Only this job has a write token, and only on main.
+  dependencies:
+    name: Submit dependencies
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    # One at a time, so that an older run does not finish after a newer one.
+    concurrency:
+      group: dependency-submission
+      cancel-in-progress: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Submit Gradle dependencies
+        uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
