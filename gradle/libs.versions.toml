@@ -1,15 +1,15 @@
 [versions]
-agp = "8.13.0"
-kotlin = "2.2.20"
-coreKtx = "1.16.0"
+agp = "9.5.3"
+kotlin = "2.5.0"
+coreKtx = "1.20.0"
 activityCompose = "1.10.1"
-composeBom = "2025.09.00"
+composeBom = "2026.12.00"
 datastore = "1.1.7"
-securityCrypto = "1.0.0"
-mediaCompat = "1.7.0"
-coroutines = "1.10.2"
+securityCrypto = "1.1.0"
+mediaCompat = "1.8.0"
+coroutines = "1.11.0"
 junit = "4.13.2"
-orgJson = "20250517"
+orgJson = "20261213"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -27,5 +27,4 @@ org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

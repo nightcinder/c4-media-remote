@@ -261,10 +261,12 @@ class MediaRemoteService : Service() {
         }
     }
 
-    private fun updatePlaybackState() = synchronized(notificationLock) {
-        if (work.isDestroyed()) return
-        session.setPlaybackState(buildPlaybackState())
-        refreshNotification()
+    private fun updatePlaybackState() {
+        synchronized(notificationLock) {
+            if (work.isDestroyed()) return
+            session.setPlaybackState(buildPlaybackState())
+            refreshNotification()
+        }
     }
 
     /**
@@ -407,9 +409,11 @@ class MediaRemoteService : Service() {
     }.getOrDefault(false)
 
     /** No bridge to talk to: only the idle notification, and no connection error. */
-    private fun showNoBridge() = synchronized(notificationLock) {
-        if (work.isDestroyed()) return
-        if (card.showNoBridge()) setMediaActive(false)
+    private fun showNoBridge() {
+        synchronized(notificationLock) {
+            if (work.isDestroyed()) return
+            if (card.showNoBridge()) setMediaActive(false)
+        }
     }
 
     /**
@@ -417,26 +421,30 @@ class MediaRemoteService : Service() {
      * immediate; switching to IDLE happens only after IDLE_POLLS_BEFORE_HIDE consecutive
      * idle polls. Failed polls never call this (see [MediaCardState.onPollFailure]).
      */
-    private fun applyPollResult(hasNowPlaying: Boolean, alwaysOn: Boolean) = synchronized(notificationLock) {
-        if (work.isDestroyed()) return
-        val changed = card.onPollSuccess(
-            hasNowPlaying = hasNowPlaying,
-            alwaysOn = alwaysOn,
-            stopHeld = stopHold.isHeld,
-        )
-        if (changed) setMediaActive(card.mediaActive)
+    private fun applyPollResult(hasNowPlaying: Boolean, alwaysOn: Boolean) {
+        synchronized(notificationLock) {
+            if (work.isDestroyed()) return
+            val changed = card.onPollSuccess(
+                hasNowPlaying = hasNowPlaying,
+                alwaysOn = alwaysOn,
+                stopHeld = stopHold.isHeld,
+            )
+            if (changed) setMediaActive(card.mediaActive)
+        }
     }
 
-    private fun setMediaActive(active: Boolean) = synchronized(notificationLock) {
-        if (work.isDestroyed()) return
-        card.setActive(active)
-        session.isActive = active
-        Log.i(TAG, if (active) "state: ACTIVE" else "state: IDLE")
-        try {
-            promoteToForeground()
-        } catch (e: Exception) {
-            Log.w(TAG, "startForeground on state change failed: ${e.javaClass.simpleName}")
-            refreshNotification()
+    private fun setMediaActive(active: Boolean) {
+        synchronized(notificationLock) {
+            if (work.isDestroyed()) return
+            card.setActive(active)
+            session.isActive = active
+            Log.i(TAG, if (active) "state: ACTIVE" else "state: IDLE")
+            try {
+                promoteToForeground()
+            } catch (e: Exception) {
+                Log.w(TAG, "startForeground on state change failed: ${e.javaClass.simpleName}")
+                refreshNotification()
+            }
         }
     }
 
@@ -445,14 +453,16 @@ class MediaRemoteService : Service() {
      * the other id makes Android remove the previous notification. With one shared id, Android drops
      * the idle update when the user has turned off the idle channel, and the media card stays up.
      */
-    private fun promoteToForeground() = synchronized(notificationLock) {
-        if (work.isDestroyed()) return
-        ServiceCompat.startForeground(
-            this,
-            if (card.mediaActive) MEDIA_NOTIFICATION_ID else IDLE_NOTIFICATION_ID,
-            buildNotification(),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-        )
+    private fun promoteToForeground() {
+        synchronized(notificationLock) {
+            if (work.isDestroyed()) return
+            ServiceCompat.startForeground(
+                this,
+                if (card.mediaActive) MEDIA_NOTIFICATION_ID else IDLE_NOTIFICATION_ID,
+                buildNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        }
     }
 
     private fun report(name: String, result: Result<*>) {
@@ -496,39 +506,43 @@ class MediaRemoteService : Service() {
         return roomLock.subtitle(base)
     }
 
-    private fun updateMetadata() = synchronized(notificationLock) {
-        if (work.isDestroyed()) return
-        val title = npTitle
-        val metadata = if (title != null) {
-            MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
-                .putString(
-                    MediaMetadataCompat.METADATA_KEY_ARTIST,
-                    card.metadataArtist(npArtist ?: npApp ?: sourceName ?: "Control4"),
-                )
-                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, actions.activeRoomName)
-                .build()
-        } else {
-            MediaMetadataCompat.Builder()
-                .putString(
-                    MediaMetadataCompat.METADATA_KEY_TITLE,
-                    actions.activeRoomName.ifBlank { "C4 Media Remote" },
-                )
-                .putString(
-                    MediaMetadataCompat.METADATA_KEY_ARTIST,
-                    card.metadataArtist(sourceName ?: "Control4"),
-                )
-                .build()
+    private fun updateMetadata() {
+        synchronized(notificationLock) {
+            if (work.isDestroyed()) return
+            val title = npTitle
+            val metadata = if (title != null) {
+                MediaMetadataCompat.Builder()
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                    .putString(
+                        MediaMetadataCompat.METADATA_KEY_ARTIST,
+                        card.metadataArtist(npArtist ?: npApp ?: sourceName ?: "Control4"),
+                    )
+                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, actions.activeRoomName)
+                    .build()
+            } else {
+                MediaMetadataCompat.Builder()
+                    .putString(
+                        MediaMetadataCompat.METADATA_KEY_TITLE,
+                        actions.activeRoomName.ifBlank { "C4 Media Remote" },
+                    )
+                    .putString(
+                        MediaMetadataCompat.METADATA_KEY_ARTIST,
+                        card.metadataArtist(sourceName ?: "Control4"),
+                    )
+                    .build()
+            }
+            session.setMetadata(metadata)
+            updatePlaybackState()
         }
-        session.setMetadata(metadata)
-        updatePlaybackState()
     }
 
     /** Updates whichever notification is showing: the media card or the idle one with any error. */
-    private fun refreshNotification() = synchronized(notificationLock) {
-        if (work.isDestroyed()) return
-        val id = if (card.mediaActive) MEDIA_NOTIFICATION_ID else IDLE_NOTIFICATION_ID
-        notificationManager.notify(id, buildNotification())
+    private fun refreshNotification() {
+        synchronized(notificationLock) {
+            if (work.isDestroyed()) return
+            val id = if (card.mediaActive) MEDIA_NOTIFICATION_ID else IDLE_NOTIFICATION_ID
+            notificationManager.notify(id, buildNotification())
+        }
     }
 
     /**

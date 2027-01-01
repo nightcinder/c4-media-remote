@@ -270,7 +270,7 @@ This screen is groundwork for room detection by location. The app does not use i
 ## Build and install
 
 Open the project in Android Studio, or use Gradle from a terminal. You need JDK 17 or
-newer and the Android SDK with API 35.
+newer and the Android SDK with API 37.1.
 
 ```
 ./gradlew assembleDebug
